@@ -1027,15 +1027,39 @@ private struct KeypadInspectorView: View {
                     Spacer(minLength: 0)
                 }
 
-                // 2. Multi-Gang Wallbox Strip (when this control shares a wallbox — automatic RA3 or custom!)
+                // 2. Visual Multi-Gang Wallbox (true-to-scale Claro wallplate with drag-and-drop reordering!)
                 if siblings.count > 1 {
                     let moreCandidates = appState.gangCandidates(for: keypad)
-                    VStack(alignment: .leading, spacing: 5) {
+                    let wallFinish = appState.finish(for: keypad.href)
+                    VStack(alignment: .leading, spacing: 9) {
                         HStack(spacing: 6) {
                             Text("\(siblings.count)-GANG WALLBOX")
-                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
                                 .foregroundStyle(.cyan)
+
                             Spacer()
+
+                            // Shared wallplate finish swatches
+                            HStack(spacing: 4) {
+                                ForEach(FaceplateFinish.allCases) { f in
+                                    Button {
+                                        appState.setFinish(f, for: keypad.href)
+                                    } label: {
+                                        Circle()
+                                            .fill(f.swatchColor)
+                                            .frame(width: 11, height: 11)
+                                            .overlay(
+                                                Circle().stroke(
+                                                    wallFinish == f ? Color.cyan : Color.white.opacity(0.28),
+                                                    lineWidth: wallFinish == f ? 1.8 : 0.8
+                                                )
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("\(f.rawValue) wallplate finish")
+                                }
+                            }
+
                             if !moreCandidates.isEmpty {
                                 Menu {
                                     ForEach(moreCandidates) { other in
@@ -1044,12 +1068,14 @@ private struct KeypadInspectorView: View {
                                         }
                                     }
                                 } label: {
-                                    Label("Add", systemImage: "plus")
-                                        .font(.caption2)
+                                    Image(systemName: "plus.circle")
+                                        .font(.caption)
                                 }
                                 .menuStyle(.borderlessButton)
                                 .fixedSize()
+                                .help("Add another switch in this room to this multi-gang wallbox")
                             }
+
                             Button("Ungroup") {
                                 appState.ungroupFromWallbox(deviceHref: keypad.href)
                             }
@@ -1059,36 +1085,11 @@ private struct KeypadInspectorView: View {
                             .help("Split this device out of the multi-gang wallbox")
                         }
 
-                        HStack(spacing: 4) {
-                            ForEach(siblings) { sib in
-                                let isMe = sib.href == keypad.href
-                                let isKpSlot = sib.isPrimaryKeypad && !sib.isOccupancySensor
-                                let slotColor: Color = isKpSlot ? .cyan : .green
-                                Button {
-                                    appState.selection = .keypad(sib.href)
-                                    appState.selectedButtonHref = sib.programmedButtons.first?.href
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Circle()
-                                            .fill(slotColor)
-                                            .frame(width: 6, height: 6)
-                                        Text(appState.displayName(for: sib))
-                                            .font(.caption2.weight(isMe ? .bold : .medium))
-                                            .lineLimit(1)
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 5)
-                                    .background(isMe ? slotColor.opacity(0.24) : Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(isMe ? slotColor : Color.white.opacity(0.08), lineWidth: 1))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
+                        MultiGangWallplateView(devices: siblings, selectedHref: keypad.href)
                     }
-                    .padding(8)
-                    .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.cyan.opacity(0.22), lineWidth: 1))
+                    .padding(10)
+                    .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
+                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.cyan.opacity(0.25), lineWidth: 1))
                 }
 
                 // 3. Local Load (for Maestro Wall Dimmers & Hybrid Keypads)
@@ -1185,9 +1186,9 @@ private struct KeypadInspectorView: View {
                     SelectedButtonDirectEditor(
                         keypad: keypad,
                         button: btn,
-                        showFaceplate: !keypad.isPhantom && keypad.isPrimaryKeypad
+                        showFaceplate: !keypad.isPhantom && keypad.isPrimaryKeypad && siblings.count == 1
                     )
-                } else if !keypad.isPhantom {
+                } else if !keypad.isPhantom && siblings.count == 1 {
                     wallDimmerFaceplateCard
                 }
 
@@ -1899,33 +1900,81 @@ private struct SelectedButtonDirectEditor: View {
                 .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
                 .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.08), lineWidth: 1))
             } else {
-                // Fallback compact header for Phantom keypads without a physical faceplate
-                HStack(spacing: 6) {
-                    Text("#\(button.buttonNumber)")
-                        .font(.caption2.bold().monospacedDigit())
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Color.cyan.opacity(0.22), in: RoundedRectangle(cornerRadius: 4))
-                        .foregroundStyle(.cyan)
-                    InlineEditableField(
-                        value: button.engraving.isEmpty ? button.displayLabel : button.engraving,
-                        placeholder: "Button Label",
-                        badge: nil,
-                        font: .headline,
-                        onCommit: { newText in
-                            Task { await appState.updateButtonEngraving(button: button, newText: newText) }
+                // Clean compact button controls when embedded below a Multi-Gang Wallplate (or Phantom keypad)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Text("#\(button.buttonNumber)")
+                            .font(.caption2.bold().monospacedDigit())
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color.cyan.opacity(0.22), in: RoundedRectangle(cornerRadius: 4))
+                            .foregroundStyle(.cyan)
+
+                        if !keypad.isPhantom {
+                            let engStyle = appState.engravingStyle(for: button.href, keypad: keypad)
+                            let isBlank = button.engraving.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && engStyle.icon == nil
+                            Button {
+                                showEngravingEditor = true
+                            } label: {
+                                HStack(spacing: 4) {
+                                    if let icon = engStyle.icon {
+                                        Image(systemName: icon.symbol)
+                                            .font(.caption)
+                                            .foregroundStyle(.cyan)
+                                    }
+                                    Text(isBlank ? "(Blank)" : button.engraving.replacingOccurrences(of: "\n", with: " / "))
+                                        .font(.headline)
+                                        .foregroundStyle(isBlank ? .secondary : .primary)
+                                        .lineLimit(1)
+                                    Image(systemName: "pencil")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .popover(isPresented: $showEngravingEditor, arrowEdge: .leading) {
+                                EngravingEditorView(keypad: keypad, button: button) {
+                                    showEngravingEditor = false
+                                }
+                            }
+                        } else {
+                            Text(button.displayLabel)
+                                .font(.headline)
                         }
-                    )
-                    Spacer()
-                    Button {
-                        appState.pressButtonLive(button.href)
-                    } label: {
-                        Label("Press", systemImage: "play.fill")
-                            .font(.caption2)
+
+                        Spacer()
+
+                        Button {
+                            appState.pressButtonLive(button.href)
+                        } label: {
+                            Label("Press", systemImage: "play.fill")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+
+                        if !draftTargets.isEmpty {
+                            Button {
+                                if draftTargets.count == 1, let only = draftTargets.first {
+                                    appState.toggleLocateZone(only.zoneHref)
+                                } else {
+                                    appState.startStepThroughButton(button: button, slot: activeSlot)
+                                }
+                            } label: {
+                                Image(systemName: "rays")
+                                    .font(.caption2)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .help("Locate which lights this button controls")
+                        }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+
+                    compactLinkControl(linkedPeers: linkedPeers)
                 }
+                .padding(9)
+                .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1))
             }
 
             // Full-width linked peers / drift banner ONLY when linked or drifted

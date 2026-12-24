@@ -565,6 +565,27 @@ final class AppState {
         clearStatusBannerSoon()
     }
 
+    /// Reorder controls left-to-right inside a multi-gang wallbox (drag-and-drop on the visual wallplate!).
+    func reorderWallbox(sourceHref: String, onto targetHref: String) {
+        guard sourceHref != targetHref,
+              let srcDev = keypadByHref[sourceHref] else { return }
+        let currentSibs = wallboxSiblings(for: srcDev)
+        var orderedHrefs = currentSibs.map(\.href)
+        guard let fromIdx = orderedHrefs.firstIndex(of: sourceHref),
+              let toIdx = orderedHrefs.firstIndex(of: targetHref) else { return }
+
+        let moved = orderedHrefs.remove(at: fromIdx)
+        orderedHrefs.insert(moved, at: toIdx)
+
+        let existingName = gangDisplayName(for: currentSibs)
+        userStore.customWallboxGroups.removeAll { grp in
+            grp.deviceHrefs.contains { orderedHrefs.contains($0) }
+        }
+        userStore.ungroupedDeviceHrefs.removeAll { orderedHrefs.contains($0) }
+        userStore.customWallboxGroups.append(CustomWallboxGroup(name: existingName, deviceHrefs: orderedHrefs))
+        saveUserStore()
+    }
+
     /// Other controls in the same room eligible to be grouped into a multi-gang wallbox with `keypad`.
     func gangCandidates(for keypad: LutronKeypadDevice) -> [LutronKeypadDevice] {
         guard !keypad.isOccupancySensor else { return [] }
@@ -3369,7 +3390,13 @@ final class AppState {
     }
 
     func setFinish(_ finish: FaceplateFinish, for deviceHref: String) {
-        userStore.deviceFinishes[deviceHref] = finish.rawValue
+        if let kp = keypadByHref[deviceHref] {
+            for sib in wallboxSiblings(for: kp) {
+                userStore.deviceFinishes[sib.href] = finish.rawValue
+            }
+        } else {
+            userStore.deviceFinishes[deviceHref] = finish.rawValue
+        }
         saveUserStore()
     }
 

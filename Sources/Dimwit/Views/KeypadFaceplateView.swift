@@ -150,20 +150,22 @@ enum FaceplateFinish: String, CaseIterable, Identifiable {
 struct KeypadFaceplateView: View {
     @Environment(AppState.self) private var appState
     let keypad: LutronKeypadDevice
+    var embeddedInMultiGang: Bool = false
+    var ptPerInch: CGFloat = 46.0
+    var sharedFinishOverride: FaceplateFinish? = nil
     @State private var lastTapButtonHref: String?
     @State private var lastTapAt: Date = .distantPast
 
-    // Exact Lutron true-to-scale proportions: 46 pt per physical inch
-    private let ptPerInch: CGFloat = 46.0
-    private var plateWidth: CGFloat { 2.94 * ptPerInch }       // 135.2 pt
-    private var plateHeight: CGFloat { 4.69 * ptPerInch }      // 215.7 pt
-    private var openingWidth: CGFloat { 1.31 * ptPerInch }     // 60.3 pt
-    private var openingHeight: CGFloat { 2.63 * ptPerInch }    // 121.0 pt
-    private var picoWidth: CGFloat { 1.28 * ptPerInch }        // 58.9 pt
-    private var picoHeight: CGFloat { 2.60 * ptPerInch }       // 119.6 pt
+    // Exact Lutron true-to-scale proportions (default 46 pt per physical inch)
+    private var plateWidth: CGFloat { 2.94 * ptPerInch }       // 135.2 pt at 46
+    private var plateHeight: CGFloat { 4.69 * ptPerInch }      // 215.7 pt at 46
+    private var openingWidth: CGFloat { 1.31 * ptPerInch }     // 60.3 pt at 46
+    private var openingHeight: CGFloat { 2.63 * ptPerInch }    // 121.0 pt at 46
+    private var picoWidth: CGFloat { 1.28 * ptPerInch }        // 58.9 pt at 46
+    private var picoHeight: CGFloat { 2.60 * ptPerInch }       // 119.6 pt at 46
 
     private var finish: FaceplateFinish {
-        appState.finish(for: keypad.href)
+        sharedFinishOverride ?? appState.finish(for: keypad.href)
     }
 
     private var hardwareFamily: HardwareFamily {
@@ -249,17 +251,8 @@ struct KeypadFaceplateView: View {
         let innerW = hardwareFamily.isPico ? picoWidth : openingWidth
         let innerH = hardwareFamily.isPico ? picoHeight : openingHeight
 
-        ZStack {
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(finish.plateBackground)
-                .frame(width: plateWidth, height: plateHeight)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .stroke(finish.plateBorder, lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
-
-            // Exact Decora/Claro inner cutout (1.31" × 2.63")
+        if embeddedInMultiGang {
+            // Just the Decora/Claro cutout insert, ready to sit inside MultiGangWallplateView!
             ZStack {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(finish.insertBackground)
@@ -272,20 +265,45 @@ struct KeypadFaceplateView: View {
                     .padding(1.5)
             }
             .frame(width: innerW, height: innerH)
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(finish.plateBackground)
+                    .frame(width: plateWidth, height: plateHeight)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(finish.plateBorder, lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
 
-            // Subtle Lutron embossed wordmark
-            VStack {
-                Spacer()
-                Text("LUTRON")
-                    .font(.system(size: 5, weight: .semibold))
-                    .tracking(1.6)
-                    .foregroundStyle(finish.isLightSurface ? Color.black.opacity(0.20) : Color.white.opacity(0.22))
-                    .padding(.bottom, 12)
+                // Exact Decora/Claro inner cutout (1.31" × 2.63")
+                ZStack {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(finish.insertBackground)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .stroke(finish.bezelGroove, lineWidth: 1.0)
+                        )
+
+                    hardwareInnerLayout(width: innerW - 3, height: innerH - 3)
+                        .padding(1.5)
+                }
+                .frame(width: innerW, height: innerH)
+
+                // Subtle Lutron embossed wordmark
+                VStack {
+                    Spacer()
+                    Text("LUTRON")
+                        .font(.system(size: 5, weight: .semibold))
+                        .tracking(1.6)
+                        .foregroundStyle(finish.isLightSurface ? Color.black.opacity(0.20) : Color.white.opacity(0.22))
+                        .padding(.bottom, 12)
+                }
+                .frame(width: plateWidth, height: plateHeight)
+                .allowsHitTesting(false)
             }
-            .frame(width: plateWidth, height: plateHeight)
-            .allowsHitTesting(false)
+            .help("True-to-scale 2.94\" × 4.69\" · Click any button to edit · Double-click to press")
         }
-        .help("True-to-scale 2.94\" × 4.69\" · Click any button to edit · Double-click to press")
     }
 
     // MARK: - Model-Specific True-Scale Layouts
@@ -351,11 +369,14 @@ struct KeypadFaceplateView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    if let zh = primaryLoad {
+                    if embeddedInMultiGang && appState.selection != .keypad(keypad.href) {
+                        appState.selection = .keypad(keypad.href)
+                        appState.selectedButtonHref = nil
+                    } else if let zh = primaryLoad {
                         appState.toggleZone(zh)
                     }
                 }
-                .help("Tap to toggle light")
+                .help(embeddedInMultiGang ? "Click to select dimmer · Click again to toggle light" : "Tap to toggle light")
 
                 // Slim vertical ▲/▼ rocker on the right (dimmers only)
                 if !isSwitchOnly {
@@ -675,12 +696,17 @@ struct KeypadFaceplateView: View {
             lastTapAt = now
 
             if isDoubleClick {
+                appState.selection = .keypad(keypad.href)
+                appState.selectedButtonHref = btn.href
+                appState.selectedSlot = .primary
                 appState.pressButtonLive(btn.href)
                 lastTapButtonHref = nil
             } else if btn.primaryPresetHref != nil {
+                appState.selection = .keypad(keypad.href)
                 appState.selectedButtonHref = btn.href
                 appState.selectedSlot = .primary
             } else {
+                appState.selection = .keypad(keypad.href)
                 appState.pressButtonLive(btn.href)
             }
         }
@@ -767,9 +793,13 @@ struct KeypadFaceplateView: View {
             lastTapButtonHref = btn.href
             lastTapAt = now
             if isDoubleClick {
+                appState.selection = .keypad(keypad.href)
+                appState.selectedButtonHref = btn.href
+                appState.selectedSlot = .primary
                 appState.pressButtonLive(btn.href)
                 lastTapButtonHref = nil
             } else {
+                appState.selection = .keypad(keypad.href)
                 appState.selectedButtonHref = btn.href
                 appState.selectedSlot = .primary
             }
@@ -822,5 +852,163 @@ struct KeypadFaceplateView: View {
         case .unlinked:
             return isSelected ? .cyan : Color.green.opacity(0.55)
         }
+    }
+}
+
+// MARK: - True-to-Scale Visual Multi-Gang Claro Wallplate (Drag & Drop to Reorder!)
+
+struct MultiGangWallplateView: View {
+    @Environment(AppState.self) private var appState
+    let devices: [LutronKeypadDevice]
+    let selectedHref: String
+
+    @State private var dropTargetHref: String?
+
+    private var finish: FaceplateFinish {
+        if let first = devices.first { return appState.finish(for: first.href) }
+        return .white
+    }
+
+    /// Auto-scales exact Lutron Claro multi-gang physical inches to fit cleanly in the Inspector width (~302 pt).
+    private var ptPerInch: CGFloat {
+        let n = max(1, devices.count)
+        let totalInches = 1.63 + 1.31 * CGFloat(n) + 0.50 * CGFloat(max(0, n - 1))
+        let maxW: CGFloat = 304
+        return min(44.0, maxW / totalInches)
+    }
+
+    private var plateHeight: CGFloat { 4.69 * ptPerInch }
+    private var gangGap: CGFloat { 0.50 * ptPerInch }
+    private var sidePad: CGFloat { 0.815 * ptPerInch }
+
+    var body: some View {
+        let plateW = sidePad * 2 + (1.31 * ptPerInch) * CGFloat(devices.count) + gangGap * CGFloat(max(0, devices.count - 1))
+
+        VStack(spacing: 8) {
+            // Physical Claro Multi-Gang Wallplate
+            ZStack {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(finish.plateBackground)
+                    .frame(width: plateW, height: plateHeight)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(finish.plateBorder, lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
+
+                HStack(spacing: gangGap) {
+                    ForEach(devices) { dev in
+                        gangSlotView(dev)
+                    }
+                }
+
+                // Embossed Lutron mark centered along bottom edge
+                VStack {
+                    Spacer()
+                    Text("LUTRON")
+                        .font(.system(size: max(4.5, ptPerInch * 0.115), weight: .semibold))
+                        .tracking(1.6)
+                        .foregroundStyle(finish.isLightSurface ? Color.black.opacity(0.20) : Color.white.opacity(0.22))
+                        .padding(.bottom, max(7, ptPerInch * 0.24))
+                }
+                .frame(width: plateW, height: plateHeight)
+                .allowsHitTesting(false)
+            }
+
+            // Compact draggable slot labels right underneath (aligned with each gang!)
+            HStack(spacing: 5) {
+                ForEach(Array(devices.enumerated()), id: \.element.href) { idx, dev in
+                    slotCaptionChip(dev, index: idx)
+                }
+            }
+            .frame(maxWidth: max(plateW, 280))
+
+            Text("Click any switch or button to inspect · Drag slots to match your wall")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private func gangSlotView(_ dev: LutronKeypadDevice) -> some View {
+        let isSelected = dev.href == selectedHref
+        let isDropTarget = dropTargetHref == dev.href
+        let isKp = dev.isPrimaryKeypad && !dev.isOccupancySensor
+        let ringColor: Color = isDropTarget ? .amberAccent : (isSelected ? (isKp ? .cyan : .green) : .clear)
+
+        KeypadFaceplateView(
+            keypad: dev,
+            embeddedInMultiGang: true,
+            ptPerInch: ptPerInch,
+            sharedFinishOverride: finish
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .stroke(ringColor, lineWidth: isDropTarget ? 2.5 : (isSelected ? 2.0 : 0))
+                .padding(-2.5)
+                .allowsHitTesting(false)
+        )
+        .draggable(dev.href)
+        .dropDestination(for: String.self) { items, _ in
+            guard let sourceHref = items.first, sourceHref != dev.href else { return false }
+            withAnimation(.snappy(duration: 0.2)) {
+                appState.reorderWallbox(sourceHref: sourceHref, onto: dev.href)
+            }
+            dropTargetHref = nil
+            return true
+        } isTargeted: { targeted in
+            dropTargetHref = targeted ? dev.href : (dropTargetHref == dev.href ? nil : dropTargetHref)
+        }
+    }
+
+    @ViewBuilder
+    private func slotCaptionChip(_ dev: LutronKeypadDevice, index: Int) -> some View {
+        let isSelected = dev.href == selectedHref
+        let isDropTarget = dropTargetHref == dev.href
+        let isKp = dev.isPrimaryKeypad && !dev.isOccupancySensor
+        let accent: Color = isKp ? .cyan : .green
+        let shortCaption: String = {
+            if !isKp, let firstLoad = dev.localZoneHrefs.first, let z = appState.zoneByHref[firstLoad] {
+                return z.name
+            }
+            return appState.displayName(for: dev)
+        }()
+        let bgColor: Color = isDropTarget ? Color.amberAccent.opacity(0.24) : (isSelected ? accent.opacity(0.22) : Color.white.opacity(0.05))
+        let strokeColor: Color = isDropTarget ? Color.amberAccent : (isSelected ? accent : Color.white.opacity(0.09))
+
+        HStack(spacing: 3) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 7.5))
+                .foregroundStyle(.tertiary)
+            Circle()
+                .fill(accent)
+                .frame(width: 5, height: 5)
+            Text(shortCaption)
+                .font(.system(size: 9.5, weight: isSelected ? .bold : .medium))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 4)
+        .background(bgColor, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(strokeColor, lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            appState.selection = .keypad(dev.href)
+            appState.selectedButtonHref = dev.programmedButtons.first?.href
+        }
+        .draggable(dev.href)
+        .dropDestination(for: String.self) { items, _ in
+            guard let sourceHref = items.first, sourceHref != dev.href else { return false }
+            withAnimation(.snappy(duration: 0.2)) {
+                appState.reorderWallbox(sourceHref: sourceHref, onto: dev.href)
+            }
+            dropTargetHref = nil
+            return true
+        } isTargeted: { targeted in
+            dropTargetHref = targeted ? dev.href : (dropTargetHref == dev.href ? nil : dropTargetHref)
+        }
+        .help("Slot \(index + 1): \(shortCaption) · Click to select · Drag onto another slot to reorder")
     }
 }

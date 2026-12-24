@@ -501,20 +501,18 @@ struct SidebarView: View {
     }
 
     private func buildSidebarEntries(for controls: [LutronKeypadDevice]) -> [SidebarControlEntry] {
-        let visibleSet = Set(controls.map(\.href))
         var seen = Set<String>()
         var entries: [SidebarControlEntry] = []
 
         for kp in controls {
             guard !seen.contains(kp.href) else { continue }
-            let sibs = appState.wallboxSiblings(for: kp).filter { visibleSet.contains($0.href) }
-            if sibs.count > 1 {
-                for s in sibs { seen.insert(s.href) }
-                entries.append(SidebarControlEntry(id: "gang::\(sibs[0].href)", devices: sibs))
-            } else {
-                seen.insert(kp.href)
-                entries.append(SidebarControlEntry(id: kp.href, devices: [kp]))
-            }
+            // Always group a physical multi-gang wallbox as ONE clean browseable entry!
+            let sibs = appState.wallboxSiblings(for: kp)
+            for s in sibs { seen.insert(s.href) }
+            entries.append(SidebarControlEntry(
+                id: sibs.count > 1 ? "gang::\(sibs[0].href)" : kp.href,
+                devices: sibs
+            ))
         }
         return entries
     }
@@ -685,59 +683,122 @@ struct SidebarView: View {
     }
 }
 
-// MARK: - Sidebar Multi-Gang Wallbox Group Row
+// MARK: - Sidebar Compact Multi-Gang Wallbox Row (1 clean row per physical wallbox!)
 
 private struct SidebarMultiGangGroupView: View {
     @Environment(AppState.self) private var appState
     let devices: [LutronKeypadDevice]
 
     var body: some View {
-        let lead = devices.first(where: { $0.isPrimaryKeypad }) ?? devices[0]
+        let lead = devices.first(where: { $0.isPrimaryKeypad && !$0.isOccupancySensor }) ?? devices[0]
         let isPlaced = appState.gangPin(for: lead) != nil
+        let isSelected: Bool = {
+            if case .keypad(let sel) = appState.selection {
+                return devices.contains { $0.href == sel }
+            }
+            return false
+        }()
         let isPlacingThis: Bool = {
             if case .keypad(let h) = appState.placementTarget {
                 return devices.contains { $0.href == h }
             }
             return false
         }()
-        let pinColor: Color = isPlacingThis ? .amberAccent : (isPlaced ? .cyan : .secondary)
+        let hasKeypad = devices.contains { $0.isPrimaryKeypad && !$0.isOccupancySensor }
+        let hasMirror = devices.contains { appState.mirrorGroup(for: $0.href) != nil }
+        let hasMedia = devices.contains { appState.media(for: $0.href).hasAnyImage }
+        let accent: Color = hasKeypad ? .cyan : .green
+        let pinColor: Color = isPlacingThis ? .amberAccent : (isPlaced ? accent : .secondary)
 
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text("\(devices.count)-GANG")
-                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.cyan.opacity(0.18), in: Capsule())
-                    .foregroundStyle(.cyan)
-                Text(appState.gangDisplayName(for: devices))
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                Spacer()
-                Button {
-                    appState.placementTarget = isPlacingThis ? nil : .keypad(lead.href)
-                } label: {
-                    Image(systemName: isPlaced ? "mappin.circle.fill" : "mappin.and.ellipse")
-                        .foregroundStyle(pinColor)
-                }
-                .buttonStyle(.plain)
-                .help(isPlaced ? "Move this \(devices.count)-gang wallbox on the floor plan" : "Place this \(devices.count)-gang wallbox on the floor plan")
-            }
+        let summaryText: String = {
+            let kpCount = devices.filter { $0.isPrimaryKeypad && !$0.isOccupancySensor }.count
+            let dimCount = devices.filter { $0.isWallDimmer && !$0.isPrimaryKeypad }.count
+            var parts: [String] = []
+            if kpCount > 0 { parts.append("\(kpCount) Keypad\(kpCount == 1 ? "" : "s")") }
+            if dimCount > 0 { parts.append("\(dimCount) Dimmer\(dimCount == 1 ? "" : "s")") }
+            if parts.isEmpty { return "\(devices.count) Controls" }
+            return parts.joined(separator: " + ")
+        }()
 
-            VStack(spacing: 2) {
+        HStack(spacing: 8) {
+            // Crisp mini multi-gang wallplate icon reflecting exact left-to-right order!
+            HStack(spacing: 1.5) {
                 ForEach(devices) { dev in
-                    SidebarKeypadRow(kp: dev, hidePinButton: true)
+                    let isKp = dev.isPrimaryKeypad && !dev.isOccupancySensor
+                    RoundedRectangle(cornerRadius: 1.2)
+                        .fill(isKp ? Color.cyan.opacity(isPlaced ? 0.9 : 0.55) : Color.green.opacity(isPlaced ? 0.9 : 0.55))
+                        .frame(width: 4, height: 10)
                 }
             }
-            .padding(.leading, 8)
-            .overlay(alignment: .leading) {
-                Rectangle()
-                    .fill(Color.cyan.opacity(0.28))
-                    .frame(width: 1.5)
-                    .padding(.leading, 2)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 2.5)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
+            .overlay(RoundedRectangle(cornerRadius: 3).stroke(accent.opacity(isSelected ? 0.9 : 0.35), lineWidth: 0.8))
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(appState.gangDisplayName(for: devices))
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    Text("\(devices.count)g")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(accent.opacity(0.18), in: Capsule())
+                        .foregroundStyle(accent)
+                    if hasMirror {
+                        Image(systemName: "infinity")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.cyan)
+                    }
+                    if hasMedia {
+                        Image(systemName: "photo.fill")
+                            .font(.system(size: 8.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(summaryText)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Button {
+                appState.placementTarget = isPlacingThis ? nil : .keypad(lead.href)
+            } label: {
+                Image(systemName: isPlaced ? "mappin.circle.fill" : "mappin.and.ellipse")
+                    .foregroundStyle(pinColor)
+            }
+            .buttonStyle(.plain)
+            .help(isPlaced ? "Move this \(devices.count)-gang wallbox on the floor plan" : "Place this \(devices.count)-gang wallbox on the floor plan")
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .listRowBackground(isSelected ? accent.opacity(0.20) : Color.clear)
+        .onTapGesture {
+            appState.selection = .keypad(lead.href)
+            appState.selectedButtonHref = lead.programmedButtons.first?.href
+        }
+        .contextMenu {
+            ForEach(Array(devices.enumerated()), id: \.element.href) { idx, dev in
+                Button("Slot \(idx + 1): \(appState.displayName(for: dev))") {
+                    appState.selection = .keypad(dev.href)
+                    appState.selectedButtonHref = dev.programmedButtons.first?.href
+                }
+            }
+            Divider()
+            Button(isPlaced ? "Move Wallbox on Floor Plan" : "Place Wallbox on Floor Plan") {
+                appState.viewMode = .floorPlan
+                appState.placementTarget = .keypad(lead.href)
+            }
+            if isPlaced {
+                Button("Remove Wallbox Pin", role: .destructive) {
+                    appState.removeKeypadPin(lead.href)
+                }
             }
         }
-        .padding(.vertical, 4)
     }
 }
 
