@@ -179,8 +179,8 @@ final class AppState {
     var selectedButtonHref: String?
     var selectedSlot: PresetSlot = .primary
     var placementTarget: PlacementTarget?
-    var linearDrawStart: CGPoint?          // First click point when drawing a 2-point LED strip
     var paintingSession: ScenePaintSession?
+    var auditWarningCount: Int = 0
     var showCircuitsOverlay: Bool = false
     var isEditingFloorPlanLayout: Bool = false // Locked by default so pins cannot be bumped accidentally
     var showWallDimmersInSidebar: Bool = true
@@ -1218,6 +1218,7 @@ final class AppState {
             }
         }
         syncStateByKey = syncMap
+        auditWarningCount = ApartmentAuditor.run(on: self).filter { $0.severity == .warning }.count
     }
 
     func computeDrift(expected: [BehaviorTarget], actual: [PresetAssignment]) -> [DriftDetail] {
@@ -2515,7 +2516,6 @@ final class AppState {
             let normalizedKind: FixtureVisualKind = kind.isLinear ? .downlight : kind
             let fx = ZoneFixture(kind: normalizedKind, x: point.x, y: point.y)
             userStore.zoneFixtures[zHref, default: []].append(fx)
-            linearDrawStart = nil
             placementTarget = nil
             selection = .zone(primaryZoneHref(for: zHref))
         case .keypad(let href):
@@ -2578,28 +2578,6 @@ final class AppState {
             list[idx].x = point.x
             list[idx].y = point.y
         }
-        userStore.zoneFixtures[zoneHref] = list
-        saveUserStore()
-    }
-
-    func moveFixtureEndpoint(zoneHref: String, fixtureId: UUID, isStart: Bool, to point: CGPoint) {
-        guard var list = userStore.zoneFixtures[zoneHref],
-              let idx = list.firstIndex(where: { $0.id == fixtureId }) else { return }
-        if isStart {
-            list[idx].x = point.x
-            list[idx].y = point.y
-        } else {
-            list[idx].x2 = point.x
-            list[idx].y2 = point.y
-        }
-        userStore.zoneFixtures[zoneHref] = list
-        saveUserStore()
-    }
-
-    func rotateFixture(zoneHref: String, fixtureId: UUID, by deltaDeg: Double) {
-        guard var list = userStore.zoneFixtures[zoneHref],
-              let idx = list.firstIndex(where: { $0.id == fixtureId }) else { return }
-        list[idx].angleDeg = (list[idx].angleDeg + deltaDeg).truncatingRemainder(dividingBy: 360)
         userStore.zoneFixtures[zoneHref] = list
         saveUserStore()
     }
@@ -3206,6 +3184,7 @@ final class AppState {
                 userStore.zoneMinLevels.removeValue(forKey: h)
             }
         }
+        auditWarningCount = ApartmentAuditor.run(on: self).filter { $0.severity == .warning }.count
         saveUserStore()
     }
 

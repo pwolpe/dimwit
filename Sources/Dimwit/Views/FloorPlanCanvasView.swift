@@ -418,7 +418,6 @@ struct FloorPlanCanvasView: View {
                                 .font(.callout)
                             Button("Cancel") {
                                 appState.placementTarget = nil
-                                appState.linearDrawStart = nil
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -594,7 +593,6 @@ struct FloorPlanCanvasView: View {
                     appState.mirrorPickSourceHref = nil
                 } else if appState.placementTarget != nil {
                     appState.placementTarget = nil
-                    appState.linearDrawStart = nil
                 } else {
                     appState.selection = .none
                     appState.selectedButtonHref = nil

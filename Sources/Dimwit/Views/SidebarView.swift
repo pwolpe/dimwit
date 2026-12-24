@@ -214,7 +214,7 @@ struct SidebarView: View {
                         .foregroundStyle(.secondary)
                     Text("No matches for \"\(appState.searchText)\"")
                         .font(.callout.weight(.medium))
-                    Text("Try a light name (`disc`), room (`kitchen`), or hardware type (`seetouch`, `pico`, `dimmer`).")
+                    Text("Try a light name (`sconce`), room (`kitchen`), or hardware type (`seetouch`, `pico`, `dimmer`).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -765,7 +765,6 @@ private struct SidebarZoneRow: View {
         let lvl = appState.zoneLevels[primaryHref] ?? 0
         let zFixtures = appState.combinedFixtures(for: zone.href)
         let isPlaced = !zFixtures.isEmpty
-        let inferredKind = FixtureVisualKind.infer(from: zone.name, isSwitched: zone.isSwitched)
         let isPlacingThis: Bool = {
             if case .fixture(let zh, _) = appState.placementTarget {
                 return appState.primaryZoneHref(for: zh) == primaryHref
@@ -820,14 +819,13 @@ private struct SidebarZoneRow: View {
             Spacer()
 
             Button {
-                appState.linearDrawStart = nil
-                appState.placementTarget = isPlacingThis ? nil : .fixture(zoneHref: primaryHref, kind: inferredKind)
+                appState.placementTarget = isPlacingThis ? nil : .fixture(zoneHref: primaryHref, kind: .downlight)
             } label: {
                 Image(systemName: isPlaced ? "mappin.circle.fill" : "mappin.and.ellipse")
                     .foregroundStyle(pinColor)
             }
             .buttonStyle(.plain)
-            .help(isPlaced ? "Add another fixture on floor plan" : "Place on floor plan (\(inferredKind.rawValue))")
+            .help(isPlaced ? "Add another dot on floor plan" : "Place light dot on floor plan")
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())

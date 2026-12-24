@@ -2,78 +2,34 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Reusable visual guide card supporting both a clean Simplified Illustration AND the Real Photo,
-/// with drag-and-drop upload, instant toggle, location notes, and a full-size Lightbox viewer.
+/// Clean, single-purpose Photo & Location Note popover for any light, dimmer, keypad, or sensor.
 struct EntityMediaCard: View {
     @Environment(AppState.self) private var appState
     let entityKey: String
     let entityTitle: String
-    let defaultTab: MediaDisplayTab
 
-    enum MediaDisplayTab: String, CaseIterable {
-        case illustration = "Illustration"
-        case photo = "Real Photo"
-    }
-
-    @State private var activeTab: MediaDisplayTab
     @State private var isDropTargeted = false
     @State private var noteDraft = ""
     @State private var isEditingNote = false
 
-    init(entityKey: String, entityTitle: String, defaultTab: MediaDisplayTab = .illustration) {
-        self.entityKey = entityKey
-        self.entityTitle = entityTitle
-        self.defaultTab = defaultTab
-        self._activeTab = State(initialValue: defaultTab)
-    }
-
     var body: some View {
         let _ = appState.mediaVersion
         let media = appState.media(for: entityKey)
-        let illustrationImg = appState.mediaStore.image(named: media.illustrationFilename)
         let photoImg = appState.mediaStore.image(named: media.photoFilename)
+            ?? appState.mediaStore.image(named: media.illustrationFilename)
 
-        // Automatically pick whichever image exists if current tab is empty and the other is populated
-        let displayImg: NSImage? = (activeTab == .illustration) ? illustrationImg : photoImg
-        let isIllustrationTab = activeTab == .illustration
-
-        VStack(alignment: .leading, spacing: 8) {
-            // Header switcher: Illustration | Real Photo
-            HStack(spacing: 6) {
-                ForEach(MediaDisplayTab.allCases, id: \.self) { t in
-                    let hasAsset = (t == .illustration) ? (illustrationImg != nil) : (photoImg != nil)
-                    Button {
-                        activeTab = t
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: t == .illustration ? "scribble.variable" : "camera.fill")
-                                .font(.system(size: 10))
-                            Text(t.rawValue)
-                                .font(.caption2.weight(activeTab == t ? .semibold : .regular))
-                            if hasAsset {
-                                Circle()
-                                    .fill(t == .illustration ? Color.cyan : Color.amberAccent)
-                                    .frame(width: 5, height: 5)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            activeTab == t ? Color.white.opacity(0.14) : Color.white.opacity(0.04),
-                            in: Capsule()
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Photo & Location Note", systemImage: "camera.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
                 Spacer()
-
-                if displayImg != nil {
+                if photoImg != nil {
                     Button {
                         appState.lightboxRequest = LightboxRequest(
                             entityKey: entityKey,
                             title: entityTitle,
-                            startWithPhoto: !isIllustrationTab
+                            startWithPhoto: true
                         )
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -85,19 +41,19 @@ struct EntityMediaCard: View {
                 }
             }
 
-            // Visual preview / dropzone
+            // Photo preview / drag-and-drop zone
             ZStack {
-                if let nsImg = displayImg {
+                if let nsImg = photoImg {
                     Image(nsImage: nsImg)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 155)
+                        .frame(height: 165)
                         .clipShape(RoundedRectangle(cornerRadius: 9))
                         .overlay(alignment: .bottomTrailing) {
                             HStack(spacing: 5) {
                                 Button {
-                                    pickAndSave(isIllustration: isIllustrationTab)
+                                    pickAndSavePhoto()
                                 } label: {
                                     Label("Replace", systemImage: "photo.badge.arrow.down")
                                         .font(.caption2)
@@ -107,7 +63,8 @@ struct EntityMediaCard: View {
                                 .controlSize(.mini)
 
                                 Button(role: .destructive) {
-                                    appState.removeMediaImage(for: entityKey, isIllustration: isIllustrationTab)
+                                    appState.removeMediaImage(for: entityKey, isIllustration: false)
+                                    appState.removeMediaImage(for: entityKey, isIllustration: true)
                                 } label: {
                                     Image(systemName: "trash")
                                         .font(.caption2)
@@ -121,38 +78,25 @@ struct EntityMediaCard: View {
                             appState.lightboxRequest = LightboxRequest(
                                 entityKey: entityKey,
                                 title: entityTitle,
-                                startWithPhoto: !isIllustrationTab
+                                startWithPhoto: true
                             )
                         }
                 } else {
-                    VStack(spacing: 6) {
-                        Image(systemName: isIllustrationTab ? "wand.and.stars" : "camera.viewfinder")
+                    VStack(spacing: 7) {
+                        Image(systemName: "photo.on.rectangle.angled")
                             .font(.title3)
                             .foregroundStyle(isDropTargeted ? Color.cyan : Color.secondary)
-                        Text(isIllustrationTab
-                             ? "Drop simplified illustration here"
-                             : "Drop real photo here")
+                        Text("Drop photo here")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
-                        HStack(spacing: 6) {
-                            Button(isIllustrationTab ? "Upload Illustration…" : "Upload Photo…") {
-                                pickAndSave(isIllustration: isIllustrationTab)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-
-                            if isIllustrationTab && photoImg != nil {
-                                Button("View Real Photo") {
-                                    activeTab = .photo
-                                }
-                                .buttonStyle(.borderless)
-                                .font(.caption2)
-                                .foregroundStyle(.amberAccent)
-                            }
+                        Button("Choose Photo…") {
+                            pickAndSavePhoto()
                         }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 102)
+                    .frame(height: 120)
                     .background(
                         isDropTargeted ? Color.cyan.opacity(0.12) : Color.white.opacity(0.03),
                         in: RoundedRectangle(cornerRadius: 9)
@@ -160,25 +104,22 @@ struct EntityMediaCard: View {
                     .overlay(
                         RoundedRectangle(cornerRadius: 9)
                             .stroke(
-                                isDropTargeted ? Color.cyan : Color.white.opacity(0.10),
-                                style: StrokeStyle(lineWidth: 1, dash: [4, 4])
+                                isDropTargeted ? Color.cyan : Color.white.opacity(0.14),
+                                style: StrokeStyle(lineWidth: 1, dash: [5, 4])
                             )
                     )
                 }
             }
-            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                handleDrop(providers: providers, isIllustration: isIllustrationTab)
+            .onDrop(of: [UTType.fileURL], isTargeted: $isDropTargeted) { providers in
+                handleDrop(providers: providers)
             }
 
-            // Location / Wall-Ceiling Note (e.g., "East wall, 6' high" or "Hidden behind mirror")
-            HStack(spacing: 6) {
-                Image(systemName: "location.north.line")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                if isEditingNote {
-                    TextField("e.g. Ceiling over island, East wall sconce, Behind mirror…", text: $noteDraft)
+            // Location Note (e.g., "East wall, 6' high" or "Hidden behind mirror")
+            if isEditingNote {
+                HStack(spacing: 5) {
+                    TextField("e.g. Ceiling over island, East wall sconce…", text: $noteDraft)
                         .textFieldStyle(.roundedBorder)
-                        .controlSize(.mini)
+                        .font(.caption)
                         .onSubmit {
                             appState.setLocationNote(for: entityKey, note: noteDraft)
                             isEditingNote = false
@@ -189,46 +130,44 @@ struct EntityMediaCard: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.mini)
-                } else {
-                    Text(media.locationNote.isEmpty ? "Add location note (wall / ceiling / hidden)…" : media.locationNote)
+                }
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "scope")
                         .font(.caption2)
-                        .foregroundStyle(media.locationNote.isEmpty ? Color.secondary.opacity(0.65) : Color.secondary)
-                        .lineLimit(2)
+                        .foregroundStyle(.secondary)
+                    if media.locationNote.isEmpty {
+                        Text("Add location note (wall / ceiling / hidden)…")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        Text(media.locationNote)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Image(systemName: "pencil")
                         .font(.system(size: 9))
                         .foregroundStyle(.tertiary)
                 }
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if !isEditingNote {
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+                .onTapGesture {
                     noteDraft = media.locationNote
                     isEditingNote = true
                 }
             }
         }
-        .onAppear {
-            if illustrationImg == nil && photoImg != nil {
-                activeTab = .photo
-            }
-        }
     }
 
-    private func pickAndSave(isIllustration: Bool) {
-        let title = isIllustration ? "Choose Simplified Illustration" : "Choose Real Photo"
-        guard let url = appState.mediaStore.pickImageFile(title: title) else { return }
-        if isIllustration {
-            appState.uploadIllustration(for: entityKey, from: url)
-        } else {
-            appState.uploadPhoto(for: entityKey, from: url)
-        }
+    private func pickAndSavePhoto() {
+        guard let url = appState.mediaStore.pickImageFile(title: "Choose Photo") else { return }
+        appState.uploadPhoto(for: entityKey, from: url)
     }
 
-    private func handleDrop(providers: [NSItemProvider], isIllustration: Bool) -> Bool {
+    private func handleDrop(providers: [NSItemProvider]) -> Bool {
         guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else {
             return false
         }
@@ -241,34 +180,22 @@ struct EntityMediaCard: View {
             }
             guard let url = fileURL else { return }
             Task { @MainActor in
-                if isIllustration {
-                    appState.uploadIllustration(for: entityKey, from: url)
-                } else {
-                    appState.uploadPhoto(for: entityKey, from: url)
-                }
+                appState.uploadPhoto(for: entityKey, from: url)
             }
         }
         return true
     }
 }
 
-/// Full-screen Lightbox sheet to inspect the Real Photo and Simplified Illustration side-by-side or full size.
+/// Full-screen Lightbox sheet to view an attached photo at full size.
 struct MediaLightboxSheet: View {
     @Environment(AppState.self) private var appState
     let request: LightboxRequest
 
-    @State private var showPhoto: Bool
-
-    init(request: LightboxRequest) {
-        self.request = request
-        self._showPhoto = State(initialValue: request.startWithPhoto)
-    }
-
     var body: some View {
         let media = appState.media(for: request.entityKey)
-        let photoImg = appState.mediaStore.image(named: media.photoFilename)
-        let illImg = appState.mediaStore.image(named: media.illustrationFilename)
-        let activeImg = showPhoto ? (photoImg ?? illImg) : (illImg ?? photoImg)
+        let activeImg = appState.mediaStore.image(named: media.photoFilename)
+            ?? appState.mediaStore.image(named: media.illustrationFilename)
 
         VStack(spacing: 14) {
             HStack {
@@ -282,16 +209,6 @@ struct MediaLightboxSheet: View {
                     }
                 }
                 Spacer()
-
-                if photoImg != nil && illImg != nil {
-                    Picker("", selection: $showPhoto) {
-                        Text("Illustration").tag(false)
-                        Text("Real Photo").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 200)
-                }
-
                 Button("Close") {
                     appState.lightboxRequest = nil
                 }
@@ -306,7 +223,7 @@ struct MediaLightboxSheet: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .shadow(radius: 14)
             } else {
-                Text("No image attached.")
+                Text("No photo attached.")
                     .foregroundStyle(.secondary)
                     .frame(width: 400, height: 240)
             }

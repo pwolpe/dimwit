@@ -91,10 +91,18 @@ struct MainView: View {
                 Button {
                     appState.showAssistantSheet = true
                 } label: {
-                    Label("Assistant", systemImage: "sparkles")
-                        .labelStyle(.titleAndIcon)
+                    if appState.auditWarningCount > 0 {
+                        Label("Assistant · \(appState.auditWarningCount)", systemImage: "sparkles")
+                            .labelStyle(.titleAndIcon)
+                            .foregroundStyle(.orange)
+                    } else {
+                        Label("Assistant", systemImage: "sparkles")
+                            .labelStyle(.titleAndIcon)
+                    }
                 }
-                .help("Smart Audit & Gemini Lighting Copilot (Cmd+K)")
+                .help(appState.auditWarningCount > 0
+                      ? "\(appState.auditWarningCount) smart audit issue(s) found · Gemini Copilot (Cmd+K)"
+                      : "Smart Audit & Gemini Lighting Copilot (Cmd+K)")
                 .keyboardShortcut("k", modifiers: .command)
 
                 if let locate = appState.locateSession {

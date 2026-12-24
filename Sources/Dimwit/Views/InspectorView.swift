@@ -254,7 +254,6 @@ private struct ZoneInspectorView: View {
                                     let count = appState.fixtures(for: mHref).count
                                     Button {
                                         appState.viewMode = .floorPlan
-                                        appState.linearDrawStart = nil
                                         appState.placementTarget = .fixture(zoneHref: mHref, kind: .downlight)
                                     } label: {
                                         Label(
@@ -282,7 +281,6 @@ private struct ZoneInspectorView: View {
                     } else {
                         Button {
                             appState.viewMode = .floorPlan
-                            appState.linearDrawStart = nil
                             appState.placementTarget = .fixture(zoneHref: primaryHref, kind: .downlight)
                         } label: {
                             Label(zFixtures.isEmpty ? "Place" : "+ Dot", systemImage: "mappin.and.ellipse")
@@ -1658,6 +1656,7 @@ private struct SelectedButtonDirectEditor: View {
     @State private var mismatchNotes: [String: String] = [:]
     @State private var isDirty = false
     @State private var livePreviewWhileEditing = true
+    @State private var showOffSliders = false
     @State private var loadedKey: String = ""
     @State private var showEngravingEditor = false
 
@@ -1913,7 +1912,10 @@ private struct SelectedButtonDirectEditor: View {
                 }
             }
 
-            // Lights section immediately below — no nested card wrapper!
+            // Inline contextual Smart Fix pill ONLY if this specific button has a real issue!
+            inlineButtonAuditPill
+
+            // Lights section immediately below — split cleanly into Active (Lit) vs compact Turning Off!
             lightsHeaderBar
 
             if draftTargets.isEmpty {
@@ -1922,39 +1924,90 @@ private struct SelectedButtonDirectEditor: View {
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 6)
             } else {
-                VStack(spacing: 6) {
-                    ForEach(draftTargets.indices, id: \.self) { idx in
-                        let zh = draftTargets[idx].zoneHref
-                        let zObj = appState.zoneByHref[zh]
-                        let displayLabel = zObj.map { appState.lightFullDisplayName(for: $0) } ?? zh
-                        let isLinked = appState.linkedLightGroup(for: zh) != nil
-                        let isPulsingRow = appState.isLocatingZone(zh)
-                        DirectLightSliderRow(
-                            target: $draftTargets[idx],
-                            zoneName: displayLabel,
-                            isLinkedLight: isLinked,
-                            isPulsing: isPulsingRow,
-                            lowEndTrim: appState.lowEndTrim(for: zh),
-                            mismatchNote: mismatchNotes[zh],
-                            onChanged: {
-                                mismatchNotes.removeValue(forKey: zh)
-                                isDirty = true
-                                if livePreviewWhileEditing, idx < draftTargets.count {
-                                    let t = draftTargets[idx]
-                                    let lvl = t.kind == .dimmed ? t.level : (t.switchedOn ? 100 : 0)
-                                    appState.setLiveZoneLevel(zh, level: lvl)
+                let activeIndices = draftTargets.indices.filter { isTargetActive(draftTargets[$0]) }
+                let offIndices = draftTargets.indices.filter { !isTargetActive(draftTargets[$0]) }
+
+                if !activeIndices.isEmpty {
+                    VStack(spacing: 6) {
+                        ForEach(activeIndices, id: \.self) { idx in
+                            lightSliderRow(at: idx)
+                        }
+                    }
+                } else if !offIndices.isEmpty {
+                    Text("All \(offIndices.count) light\(offIndices.count == 1 ? "" : "s") in this button turn Off.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                if !offIndices.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "moon.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.secondary)
+                            Text("Turning Off (\(offIndices.count))")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button(showOffSliders ? "Compact" : "Sliders") {
+                                withAnimation(.snappy(duration: 0.16)) {
+                                    showOffSliders.toggle()
                                 }
-                            },
-                            onLocate: {
-                                appState.toggleLocateZone(zh)
-                            },
-                            onJumpToLight: { appState.selection = .zone(appState.primaryZoneHref(for: zh)) },
-                            onRemove: {
-                                draftTargets.removeAll { $0.zoneHref == zh }
-                                mismatchNotes.removeValue(forKey: zh)
-                                isDirty = true
                             }
-                        )
+                            .buttonStyle(.borderless)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        }
+                        .padding(.top, activeIndices.isEmpty ? 0 : 4)
+
+                        if showOffSliders {
+                            VStack(spacing: 6) {
+                                ForEach(offIndices, id: \.self) { idx in
+                                    lightSliderRow(at: idx)
+                                }
+                            }
+                        } else {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 5)], alignment: .leading, spacing: 5) {
+                                ForEach(offIndices, id: \.self) { idx in
+                                    let zh = draftTargets[idx].zoneHref
+                                    let label = appState.zoneByHref[zh].map { appState.lightFullDisplayName(for: $0) } ?? zh
+                                    HStack(spacing: 4) {
+                                        Button {
+                                            bringTargetOn(at: idx)
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Circle()
+                                                    .fill(Color.white.opacity(0.22))
+                                                    .frame(width: 6, height: 6)
+                                                Text(label)
+                                                    .font(.caption2)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("Click to turn this light On in the scene")
+
+                                        Spacer(minLength: 2)
+
+                                        Button {
+                                            draftTargets.removeAll { $0.zoneHref == zh }
+                                            mismatchNotes.removeValue(forKey: zh)
+                                            isDirty = true
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 8, weight: .bold))
+                                                .foregroundStyle(.tertiary)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("Remove from button")
+                                    }
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 4)
+                                    .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 6))
+                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.08), lineWidth: 0.7))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1964,6 +2017,139 @@ private struct SelectedButtonDirectEditor: View {
         }
         .onChange(of: syncFingerprint) { _, _ in
             reloadDraftFromLive()
+        }
+    }
+
+    private func isTargetActive(_ target: BehaviorTarget) -> Bool {
+        target.kind == .dimmed ? (target.level > 0) : target.switchedOn
+    }
+
+    private func bringTargetOn(at idx: Int) {
+        guard idx < draftTargets.count else { return }
+        let zh = draftTargets[idx].zoneHref
+        if draftTargets[idx].kind == .dimmed {
+            let minTrim = appState.lowEndTrim(for: zh) ?? 1
+            draftTargets[idx].level = max(50, minTrim)
+        } else {
+            draftTargets[idx].switchedOn = true
+        }
+        isDirty = true
+        if livePreviewWhileEditing {
+            let t = draftTargets[idx]
+            let lvl = t.kind == .dimmed ? t.level : (t.switchedOn ? 100 : 0)
+            appState.setLiveZoneLevel(zh, level: lvl, immediate: true)
+        }
+    }
+
+    @ViewBuilder
+    private func lightSliderRow(at idx: Int) -> some View {
+        let zh = draftTargets[idx].zoneHref
+        let zObj = appState.zoneByHref[zh]
+        let displayLabel = zObj.map { appState.lightFullDisplayName(for: $0) } ?? zh
+        let isLinked = appState.linkedLightGroup(for: zh) != nil
+        let isPulsingRow = appState.isLocatingZone(zh)
+        DirectLightSliderRow(
+            target: $draftTargets[idx],
+            zoneName: displayLabel,
+            isLinkedLight: isLinked,
+            isPulsing: isPulsingRow,
+            lowEndTrim: appState.lowEndTrim(for: zh),
+            mismatchNote: mismatchNotes[zh],
+            onChanged: {
+                mismatchNotes.removeValue(forKey: zh)
+                isDirty = true
+                if livePreviewWhileEditing, idx < draftTargets.count {
+                    let t = draftTargets[idx]
+                    let lvl = t.kind == .dimmed ? t.level : (t.switchedOn ? 100 : 0)
+                    appState.setLiveZoneLevel(zh, level: lvl)
+                }
+            },
+            onLocate: {
+                appState.toggleLocateZone(zh)
+            },
+            onJumpToLight: { appState.selection = .zone(appState.primaryZoneHref(for: zh)) },
+            onRemove: {
+                draftTargets.removeAll { $0.zoneHref == zh }
+                mismatchNotes.removeValue(forKey: zh)
+                isDirty = true
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var inlineButtonAuditPill: some View {
+        let belowTrimIndices: [Int] = draftTargets.indices.filter { idx in
+            let t = draftTargets[idx]
+            guard t.kind == .dimmed, t.level > 0,
+                  let minTrim = appState.lowEndTrim(for: t.zoneHref) else { return false }
+            return t.level < minTrim
+        }
+        let missingOffZones: [String] = {
+            let label = button.displayLabel.lowercased()
+            let isWholeHomeOff = label.contains("away") || label.contains("all off") || label.contains("goodnight")
+            guard isWholeHomeOff else { return [] }
+            let offCount = draftTargets.filter { !isTargetActive($0) }.count
+            guard offCount >= 10 else { return [] }
+            let covered = Set(draftTargets.map { appState.primaryZoneHref(for: $0.zoneHref) })
+            return appState.displayZones
+                .filter { !appState.isFanOrUnsafeToPulse($0) && !covered.contains($0.href) }
+                .map(\.href)
+        }()
+
+        if !belowTrimIndices.isEmpty {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                Text("\(belowTrimIndices.count) light\(belowTrimIndices.count == 1 ? "" : "s") below Low-End Trim")
+                    .font(.caption2.weight(.medium))
+                Spacer()
+                Button("Raise to Trim") {
+                    for idx in belowTrimIndices {
+                        if let minTrim = appState.lowEndTrim(for: draftTargets[idx].zoneHref) {
+                            draftTargets[idx].level = minTrim
+                        }
+                    }
+                    isDirty = true
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.orange)
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.35), lineWidth: 1))
+        } else if !missingOffZones.isEmpty && missingOffZones.count <= 15 {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                Text("Misses \(missingOffZones.count) light\(missingOffZones.count == 1 ? "" : "s") in home")
+                    .font(.caption2.weight(.medium))
+                Spacer()
+                Button("Add All as Off") {
+                    for zh in missingOffZones {
+                        let z = appState.zoneByHref[zh]
+                        draftTargets.append(BehaviorTarget(
+                            zoneHref: zh,
+                            kind: (z?.isSwitched ?? false) ? .switched : .dimmed,
+                            level: 0,
+                            switchedOn: false,
+                            fadeTime: "2",
+                            delayTime: "0"
+                        ))
+                    }
+                    isDirty = true
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.orange)
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.35), lineWidth: 1))
         }
     }
 

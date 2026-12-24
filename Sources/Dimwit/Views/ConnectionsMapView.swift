@@ -49,11 +49,13 @@ struct ConnectionsMapView: View {
                 Spacer()
 
                 HStack(spacing: 14) {
+                    Label("Hardwired", systemImage: "bolt.fill")
+                        .foregroundStyle(.green)
                     Label("Linked Keypads", systemImage: "infinity")
                         .foregroundStyle(.cyan)
                     Label("Linked Buttons", systemImage: "infinity")
                         .foregroundStyle(.purple)
-                    Label("Light", systemImage: "lightbulb.fill")
+                    Label("Linked Lights", systemImage: "infinity")
                         .foregroundStyle(.amberAccent)
                 }
                 .font(.caption2)
@@ -182,6 +184,11 @@ struct ConnectionsMapView: View {
         var activeZoneHrefs = Set<String>()
         for sc in scenes {
             for t in sc.targets { activeZoneHrefs.insert(appState.primaryZoneHref(for: t.zoneHref)) }
+        }
+        for grp in appState.userStore.linkedLightGroups {
+            if let first = grp.zoneHrefs.first {
+                activeZoneHrefs.insert(appState.primaryZoneHref(for: first))
+            }
         }
         for item in leftItems {
             for btn in item.leadKeypad.programmedButtons {
@@ -403,27 +410,51 @@ struct ConnectionsMapView: View {
         let primaryHref = appState.primaryZoneHref(for: zone.href)
         let anchorId = "zone::\(primaryHref)"
         let lvl = appState.zoneLevels[primaryHref] ?? 0
-        let isLinked = appState.linkedLightGroup(for: zone.href) != nil
+        let linkedGrp = appState.linkedLightGroup(for: zone.href)
+        let hardwired = appState.combinedHardwiredControls(for: zone.href)
         let isSelected = appState.selection == .zone(primaryHref)
         let isHov = hoveredNodeId == anchorId
 
-        return HStack(spacing: 6) {
-            Circle()
-                .fill(lvl > 0 ? Color.amberAccent : Color.white.opacity(0.2))
-                .frame(width: 8, height: 8)
-                .shadow(color: lvl > 0 ? Color.amberAccent.opacity(0.8) : .clear, radius: 4)
-            if isLinked {
-                Image(systemName: "infinity")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(.amberAccent)
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(lvl > 0 ? Color.amberAccent : Color.white.opacity(0.2))
+                    .frame(width: 8, height: 8)
+                    .shadow(color: lvl > 0 ? Color.amberAccent.opacity(0.8) : .clear, radius: 4)
+                if linkedGrp != nil {
+                    Image(systemName: "infinity")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(.amberAccent)
+                }
+                Text(appState.lightDisplayName(for: zone))
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                Spacer()
+                Text(zone.isSwitched ? (lvl > 0 ? "On" : "Off") : "\(lvl)%")
+                    .font(.caption2.bold().monospacedDigit())
+                    .foregroundStyle(lvl > 0 ? Color.amberAccent : Color.secondary)
             }
-            Text(appState.lightDisplayName(for: zone))
-                .font(.caption.weight(.medium))
-                .lineLimit(1)
-            Spacer()
-            Text("\(lvl)%")
-                .font(.caption2.bold().monospacedDigit())
-                .foregroundStyle(lvl > 0 ? Color.amberAccent : Color.secondary)
+
+            if let grp = linkedGrp {
+                let names = grp.zoneHrefs.compactMap { appState.zoneByHref[$0]?.name }.joined(separator: " + ")
+                Text(names)
+                    .font(.system(size: 9))
+                    .foregroundStyle(.amberAccent.opacity(0.85))
+                    .lineLimit(1)
+            }
+
+            if !hardwired.isEmpty {
+                let hwNames = hardwired.map { appState.displayName(for: $0) }.joined(separator: ", ")
+                HStack(spacing: 3) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 8))
+                        .foregroundStyle(.green)
+                    Text(hwNames)
+                        .font(.system(size: 9))
+                        .foregroundStyle(.green.opacity(0.9))
+                        .lineLimit(1)
+                }
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -433,7 +464,7 @@ struct ConnectionsMapView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .stroke((isSelected || isHov) ? Color.amberAccent : Color.white.opacity(0.08), lineWidth: 1)
+                .stroke((isSelected || isHov) ? Color.amberAccent : (linkedGrp != nil ? Color.amberAccent.opacity(0.32) : Color.white.opacity(0.08)), lineWidth: 1)
         )
         .anchorPreference(key: NodeAnchorKey.self, value: .bounds) { [anchorId: $0] }
         .contentShape(Rectangle())
