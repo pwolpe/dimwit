@@ -514,70 +514,62 @@ struct KeypadFaceplateView: View {
         .padding(.vertical, 1)
     }
 
-    /// Authentic Lutron Pico 3-Button with Raise/Lower (PJ2-3BRL-GWG-L01 / GWH-L01):
-    /// Iconic interlocking curved Raise/Lower buttons hugging the centered circular Favorite button,
-    /// radiant bulb (On), solid ▲/▼ triangles, plain bulb (Off), and top-right status LED pinhole.
+    /// Authentic Lutron Architectural Pico 3-Button with Raise/Lower (PJ2-3BRL-GWG-L01 / GWH-L01):
+    /// Iconic diagonal split Raise (△) / Lower (▽) hugging the centered circular Favorite button,
+    /// top-left open square (On), top-left hatched square (Off), and Lutron GWG two-tone white/gray.
     private func pico3BRLLayout(height: CGFloat) -> some View {
-        let gap: CGFloat = 1.6
-        let endH = height * 0.235
+        let gap: CGFloat = 2.0
+        let endH = height * 0.255
         let middleH = height - endH * 2 - gap * 2
         let favDia = min(middleH * 0.44, picoWidth * 0.50)
         let notchRadius = favDia / 2.0 + 1.8
-        let arrowH = (middleH - gap) / 2.0
         let isTwoToneGray = (finish == .whiteGray)
-        let isPressedAny = appState.lastPressedKeypadHref == keypad.href
 
         return VStack(spacing: gap) {
-            // 1. Top Button (On — radiant lightbulb + tiny top-right status LED pinhole!)
+            // 1. Top Button (On — crisp outlined square top-left, White on GWG)
             if let onBtn = button(number: 0) {
-                picoEndButton(
+                picoSquareEndButton(
                     btn: onBtn,
                     height: endH,
-                    symbol: "lightbulb.max",
+                    hatched: false,
                     useAccentGray: false,
-                    showStatusPinhole: true,
-                    pinholeLit: isPressedAny
+                    showLutronMark: false
                 )
             }
 
-            // 2-4. Center interlocking cluster: Concave Raise ▲ + Round Favorite ● + Concave Lower ▼
+            // 2-4. Center Diagonal Cluster: Upper-Left Raise △ (White) + Round Favorite (Gray) + Lower-Right Lower ▽ (Gray)
             ZStack {
-                VStack(spacing: gap) {
-                    if let raiseBtn = button(number: 3) {
-                        picoConcaveArrowButton(
-                            btn: raiseBtn,
-                            height: arrowH,
-                            notchOnBottom: true,
-                            notchRadius: notchRadius,
-                            symbol: "arrowtriangle.up.fill"
-                        )
-                    }
-                    if let lowerBtn = button(number: 4) {
-                        picoConcaveArrowButton(
-                            btn: lowerBtn,
-                            height: arrowH,
-                            notchOnBottom: false,
-                            notchRadius: notchRadius,
-                            symbol: "arrowtriangle.down.fill"
-                        )
-                    }
+                if let raiseBtn = button(number: 3) {
+                    picoDiagonalArrowButton(
+                        btn: raiseBtn,
+                        isUpperLeft: true,
+                        notchRadius: notchRadius,
+                        useAccentGray: false
+                    )
                 }
-
+                if let lowerBtn = button(number: 4) {
+                    picoDiagonalArrowButton(
+                        btn: lowerBtn,
+                        isUpperLeft: false,
+                        notchRadius: notchRadius,
+                        useAccentGray: isTwoToneGray
+                    )
+                }
                 if let favBtn = button(number: 1) {
                     picoFavoriteCircle(btn: favBtn, diameter: favDia, useAccentGray: isTwoToneGray)
                 }
             }
+            .frame(maxWidth: .infinity)
             .frame(height: middleH)
 
-            // 5. Bottom Button (Off — plain lightbulb, Gray on PJ2-3BRL-GWG!)
+            // 5. Bottom Button (Off — diagonally hatched square top-left + LUTRON bottom-left, Gray on GWG)
             if let offBtn = button(number: 2) {
-                picoEndButton(
+                picoSquareEndButton(
                     btn: offBtn,
                     height: endH,
-                    symbol: "lightbulb",
+                    hatched: true,
                     useAccentGray: isTwoToneGray,
-                    showStatusPinhole: false,
-                    pinholeLit: false
+                    showLutronMark: true
                 )
             }
         }
@@ -599,13 +591,12 @@ struct KeypadFaceplateView: View {
         let gap: CGFloat = 2.0
         let btnH = (height - gap) / 2.0
         let isTwoToneGray = (finish == .whiteGray)
-        let isPressedAny = appState.lastPressedKeypadHref == keypad.href
         return VStack(spacing: gap) {
             if let onBtn = button(number: 0) {
-                picoEndButton(btn: onBtn, height: btnH, symbol: "lightbulb.max", useAccentGray: false, showStatusPinhole: true, pinholeLit: isPressedAny)
+                picoSquareEndButton(btn: onBtn, height: btnH, hatched: false, useAccentGray: false, showLutronMark: false)
             }
             if let offBtn = button(number: 2) {
-                picoEndButton(btn: offBtn, height: btnH, symbol: "lightbulb", useAccentGray: isTwoToneGray, showStatusPinhole: false, pinholeLit: false)
+                picoSquareEndButton(btn: offBtn, height: btnH, hatched: true, useAccentGray: isTwoToneGray, showLutronMark: true)
             }
         }
     }
@@ -824,14 +815,13 @@ struct KeypadFaceplateView: View {
         }
     }
 
-    /// Top/Bottom Pico Light icon button (with optional Lutron GWG gray accent & status LED pinhole).
-    private func picoEndButton(
+    /// Top/Bottom Architectural Pico button with Lutron L01 open square (On) or hatched square (Off).
+    private func picoSquareEndButton(
         btn: LutronButton,
         height: CGFloat,
-        symbol: String,
+        hatched: Bool,
         useAccentGray: Bool,
-        showStatusPinhole: Bool,
-        pinholeLit: Bool
+        showLutronMark: Bool
     ) -> some View {
         let isSelected = appState.selectedButtonHref == btn.href
         let isPressedLive = appState.lastPressedButtonHref == btn.href
@@ -839,34 +829,36 @@ struct KeypadFaceplateView: View {
             ? finish.buttonSelectedFill
             : (useAccentGray ? finish.picoAccentGrayFill : finish.buttonFill)
         let iconColor: Color = isSelected
-            ? finish.textColor
-            : (useAccentGray ? Color.white.opacity(0.92) : finish.textColor.opacity(0.82))
+            ? finish.textColor.opacity(0.75)
+            : (useAccentGray ? Color.white.opacity(0.78) : Color(white: 0.56))
         let strokeColor: Color = (isSelected || isPressedLive) ? Color.cyan : finish.subtleDivider
+        let iconSide = max(8.5, min(11.5, height * 0.27))
 
-        return ZStack {
-            RoundedRectangle(cornerRadius: 2.0, style: .continuous)
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 1.6, style: .continuous)
                 .fill(fillGradient)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 2.0, style: .continuous)
-                        .stroke(strokeColor, lineWidth: (isSelected || isPressedLive) ? 1.5 : 0.6)
+                    RoundedRectangle(cornerRadius: 1.6, style: .continuous)
+                        .stroke(strokeColor, lineWidth: (isSelected || isPressedLive) ? 1.5 : 0.65)
                 )
 
-            Image(systemName: symbol)
-                .font(.system(size: min(14, height * 0.42), weight: .regular))
-                .foregroundStyle(iconColor)
+            PicoSquareGlyph(hatched: hatched, strokeColor: iconColor)
+                .frame(width: iconSide, height: iconSide)
+                .padding(.top, max(5, height * 0.16))
+                .padding(.leading, 6)
 
-            if showStatusPinhole {
+            if showLutronMark {
                 VStack {
-                    HStack {
-                        Spacer()
-                        Circle()
-                            .fill(pinholeLit ? Color.green : Color.black.opacity(0.24))
-                            .frame(width: 2.4, height: 2.4)
-                            .shadow(color: pinholeLit ? Color.green : .clear, radius: 2)
-                            .padding(.top, 3.5)
-                            .padding(.trailing, 3.5)
-                    }
                     Spacer()
+                    HStack {
+                        Text("LUTRON")
+                            .font(.system(size: max(4.2, ptPerInch * 0.095), weight: .bold))
+                            .tracking(0.6)
+                            .foregroundStyle(useAccentGray && !isSelected ? Color.white.opacity(0.68) : finish.textColor.opacity(0.38))
+                            .padding(.leading, 6)
+                            .padding(.bottom, 4)
+                        Spacer()
+                    }
                 }
                 .allowsHitTesting(false)
             }
@@ -888,31 +880,38 @@ struct KeypadFaceplateView: View {
         }
     }
 
-    /// Curved Raise (▲) or Lower (▼) Pico button with semicircular cutout hugging the round Favorite button.
-    private func picoConcaveArrowButton(
+    /// Iconic diagonal Raise (△ upper-left) or Lower (▽ lower-right) Pico button hugging the round Favorite button.
+    private func picoDiagonalArrowButton(
         btn: LutronButton,
-        height: CGFloat,
-        notchOnBottom: Bool,
+        isUpperLeft: Bool,
         notchRadius: CGFloat,
-        symbol: String
+        useAccentGray: Bool
     ) -> some View {
         let isSelected = appState.selectedButtonHref == btn.href
         let isPressedLive = appState.lastPressedButtonHref == btn.href
-        let shape = PicoConcaveButtonShape(notchOnBottom: notchOnBottom, notchRadius: notchRadius)
+        let shape = PicoDiagonalButtonShape(isUpperLeft: isUpperLeft, notchRadius: notchRadius)
+        let fillGrad: LinearGradient = isSelected
+            ? finish.buttonSelectedFill
+            : (useAccentGray ? finish.picoAccentGrayFill : finish.buttonFill)
+        let iconColor: Color = isSelected
+            ? finish.textColor.opacity(0.78)
+            : (useAccentGray ? Color.white.opacity(0.82) : Color(white: 0.56))
         let strokeColor: Color = (isSelected || isPressedLive) ? Color.cyan : finish.subtleDivider
 
-        return ZStack {
+        return ZStack(alignment: isUpperLeft ? .topLeading : .bottomTrailing) {
             shape
-                .fill(isSelected ? finish.buttonSelectedFill : finish.buttonFill)
-                .overlay(shape.stroke(strokeColor, lineWidth: (isSelected || isPressedLive) ? 1.4 : 0.6))
+                .fill(fillGrad)
+                .overlay(shape.stroke(strokeColor, lineWidth: (isSelected || isPressedLive) ? 1.4 : 0.65))
 
-            Image(systemName: symbol)
-                .font(.system(size: 7.5, weight: .bold))
-                .foregroundStyle(finish.textColor.opacity(0.76))
-                .offset(y: notchOnBottom ? -(notchRadius * 0.34) : (notchRadius * 0.34))
+            PicoOutlineTriangle(pointingUp: isUpperLeft)
+                .stroke(iconColor, style: StrokeStyle(lineWidth: 1.0, lineJoin: .round))
+                .frame(width: 7.5, height: 6.5)
+                .padding(.top, isUpperLeft ? 6 : 0)
+                .padding(.leading, isUpperLeft ? 6.5 : 0)
+                .padding(.bottom, isUpperLeft ? 0 : 6)
+                .padding(.trailing, isUpperLeft ? 0 : 6.5)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(shape)
         .onHover { isOver in
             guard btn.primaryPresetHref != nil else { return }
@@ -926,7 +925,7 @@ struct KeypadFaceplateView: View {
         .onTapGesture {
             handleButtonTap(btn)
         }
-        .help(notchOnBottom ? "Raise (Brighten)" : "Lower (Dim)")
+        .help(isUpperLeft ? "Raise (Brighten)" : "Lower (Dim)")
     }
 
     private func handleButtonTap(_ btn: LutronButton) {
@@ -958,9 +957,6 @@ struct KeypadFaceplateView: View {
         let fillGrad = isSelected
             ? finish.buttonSelectedFill
             : (useAccentGray ? finish.picoAccentGrayFill : finish.buttonFill)
-        let centerDotFill: Color = syncState.behaviorId != nil
-            ? dotColor
-            : (useAccentGray && !isSelected ? Color.white.opacity(0.88) : finish.textColor.opacity(0.55))
 
         return ZStack {
             Circle()
@@ -969,13 +965,15 @@ struct KeypadFaceplateView: View {
                 .overlay(
                     Circle().stroke(
                         (isSelected || isPressedLive) ? Color.cyan : finish.subtleDivider,
-                        lineWidth: (isSelected || isPressedLive) ? 1.5 : 0.7
+                        lineWidth: (isSelected || isPressedLive) ? 1.6 : 0.75
                     )
                 )
-                .shadow(color: Color.black.opacity(0.14), radius: 1.5, y: 0.6)
-            Circle()
-                .fill(centerDotFill)
-                .frame(width: 4.5, height: 4.5)
+                .shadow(color: Color.black.opacity(0.18), radius: 1.5, y: 0.7)
+            if syncState.behaviorId != nil {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 4.5, height: 4.5)
+            }
         }
         .contentShape(Circle())
         .onHover { isOver in
@@ -1199,59 +1197,98 @@ struct MultiGangWallplateView: View {
     }
 }
 
-/// Exact concave-notched Raise / Lower button silhouette for Lutron PJ2-3BRL Pico remotes,
-/// hugging the centered circular Favorite button seamlessly.
-private struct PicoConcaveButtonShape: Shape {
-    let notchOnBottom: Bool
+/// Exact diagonal Raise (upper-left) / Lower (lower-right) button silhouette for Lutron PJ2-3BRL-GWG Pico,
+/// split cleanly along the bottom-left -> top-right diagonal and hugging the centered round Favorite button.
+private struct PicoDiagonalButtonShape: Shape {
+    let isUpperLeft: Bool
     let notchRadius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let cr: CGFloat = 2.0
-        let r = min(notchRadius, rect.width * 0.44, rect.height * 0.85)
-        var p = Path()
+        let seam: CGFloat = 1.1
+        let cx = rect.midX
+        let cy = rect.midY
+        let r = min(notchRadius, min(rect.width, rect.height) * 0.44)
+        let angleTR = atan2(rect.minY - cy, rect.maxX - cx)   // ~ -45 deg (top-right)
+        let angleBL = atan2(rect.maxY - cy, rect.minX - cx)   // ~ +135 deg (bottom-left)
 
-        if notchOnBottom {
-            // Top edge (rounded top-left -> top-right)
-            p.move(to: CGPoint(x: rect.minX, y: rect.minY + cr))
-            p.addQuadCurve(to: CGPoint(x: rect.minX + cr, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
-            p.addLine(to: CGPoint(x: rect.maxX - cr, y: rect.minY))
-            p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + cr), control: CGPoint(x: rect.maxX, y: rect.minY))
-            // Right edge down to bottom-right
-            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - cr))
-            p.addQuadCurve(to: CGPoint(x: rect.maxX - cr, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
-            // Bottom edge with concave semicircular arc hugging the top of the round Favorite button
-            p.addLine(to: CGPoint(x: rect.midX + r, y: rect.maxY))
+        let pTR = CGPoint(x: cx + r * cos(angleTR), y: cy + r * sin(angleTR))
+        let pBL = CGPoint(x: cx + r * cos(angleBL), y: cy + r * sin(angleBL))
+
+        var p = Path()
+        if isUpperLeft {
+            p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX - seam, y: rect.minY))
+            p.addLine(to: pTR)
             p.addArc(
-                center: CGPoint(x: rect.midX, y: rect.maxY),
+                center: CGPoint(x: cx, y: cy),
                 radius: r,
-                startAngle: .degrees(0),
-                endAngle: .degrees(180),
+                startAngle: .radians(angleTR),
+                endAngle: .radians(angleBL),
                 clockwise: true
             )
-            p.addLine(to: CGPoint(x: rect.minX + cr, y: rect.maxY))
-            p.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - cr), control: CGPoint(x: rect.minX, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - seam))
             p.closeSubpath()
         } else {
-            // Top edge with concave semicircular arc hugging the bottom of the round Favorite button
-            p.move(to: CGPoint(x: rect.minX, y: rect.minY + cr))
-            p.addQuadCurve(to: CGPoint(x: rect.minX + cr, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
-            p.addLine(to: CGPoint(x: rect.midX - r, y: rect.minY))
+            p.move(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.minX + seam, y: rect.maxY))
+            p.addLine(to: pBL)
             p.addArc(
-                center: CGPoint(x: rect.midX, y: rect.minY),
+                center: CGPoint(x: cx, y: cy),
                 radius: r,
-                startAngle: .degrees(180),
-                endAngle: .degrees(0),
+                startAngle: .radians(angleBL),
+                endAngle: .radians(angleTR),
                 clockwise: true
             )
-            p.addLine(to: CGPoint(x: rect.maxX - cr, y: rect.minY))
-            p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + cr), control: CGPoint(x: rect.maxX, y: rect.minY))
-            // Right edge down -> bottom rounded corners -> left edge up
-            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - cr))
-            p.addQuadCurve(to: CGPoint(x: rect.maxX - cr, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
-            p.addLine(to: CGPoint(x: rect.minX + cr, y: rect.maxY))
-            p.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - cr), control: CGPoint(x: rect.minX, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + seam))
             p.closeSubpath()
         }
+        return p
+    }
+}
+
+/// Crisp Lutron L01 open square (On) or 45-degree diagonally hatched square (Off).
+private struct PicoSquareGlyph: View {
+    let hatched: Bool
+    let strokeColor: Color
+
+    var body: some View {
+        ZStack {
+            if hatched {
+                Canvas { ctx, size in
+                    var lines = Path()
+                    let step: CGFloat = 2.6
+                    var x: CGFloat = -size.height
+                    while x < size.width + size.height {
+                        lines.move(to: CGPoint(x: x, y: size.height))
+                        lines.addLine(to: CGPoint(x: x + size.height, y: 0))
+                        x += step
+                    }
+                    ctx.stroke(lines, with: .color(strokeColor.opacity(0.85)), lineWidth: 0.7)
+                }
+                .clipShape(Rectangle())
+            }
+            Rectangle()
+                .stroke(strokeColor, lineWidth: 1.0)
+        }
+    }
+}
+
+/// Crisp Lutron outlined triangle (△ for Raise, ▽ for Lower).
+private struct PicoOutlineTriangle: Shape {
+    let pointingUp: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        if pointingUp {
+            p.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        } else {
+            p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        }
+        p.closeSubpath()
         return p
     }
 }
