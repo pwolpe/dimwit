@@ -43,41 +43,176 @@ struct InspectorView: View {
     }
 }
 
-// MARK: - Empty Inspector (Quick Getting Started & System Overview)
+// MARK: - Empty Inspector (Live Home Pulse & Quick Moods!)
 
 private struct EmptyInspectorView: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
+        let totalZones = appState.displayZones.count
+        let litZones = appState.displayZones.filter { (appState.zoneLevels[appState.primaryZoneHref(for: $0.href)] ?? 0) > 0 }
+        let isMapped = totalZones > 0 && Double(appState.totalPlacedZoneCount) / Double(totalZones) >= 0.5
         let linkedBtnGroups = appState.userStore.behaviors.filter { appState.linkedButtons(for: $0.id).count >= 2 }
-        let linkedBtnCount = linkedBtnGroups.reduce(0) { $0 + appState.linkedButtons(for: $1.id).count }
+
+        // Rooms currently lit right now (sorted by number of lit lights)
+        let litRooms: [(room: DimwitRoom, litCount: Int, avgPct: Int)] = appState.allRooms.compactMap { room in
+            let rZones = appState.displayZones.filter { appState.roomId(for: $0) == room.id }
+            let rLit = rZones.compactMap { z -> Int? in
+                let lvl = appState.zoneLevels[appState.primaryZoneHref(for: z.href)] ?? 0
+                return lvl > 0 ? lvl : nil
+            }
+            guard !rLit.isEmpty else { return nil }
+            let avg = Int((Double(rLit.reduce(0, +)) / Double(rLit.count)).rounded())
+            return (room, rLit.count, avg)
+        }.sorted { a, b in
+            if a.litCount != b.litCount { return a.litCount > b.litCount }
+            return a.room.name.localizedCaseInsensitiveCompare(b.room.name) == .orderedAscending
+        }
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(appState.projectName)
-                        .font(.title2.bold())
-                    Text("RadioRA 3 · Home")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 16) {
+                // Live Home Header
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(appState.projectName)
+                            .font(.title2.bold())
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(litZones.isEmpty ? Color.secondary.opacity(0.4) : Color.amberAccent)
+                                .frame(width: 7, height: 7)
+                                .shadow(color: litZones.isEmpty ? .clear : Color.amberAccent.opacity(0.8), radius: 3)
+                            Text(litZones.isEmpty
+                                 ? "All lights off"
+                                 : "\(litZones.count) light\(litZones.count == 1 ? "" : "s") on across \(litRooms.count) room\(litRooms.count == 1 ? "" : "s")")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button {
+                        appState.exportPrintableCheatSheet()
+                    } label: {
+                        Image(systemName: "printer")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Open printable HTML lighting cheat sheet")
                 }
 
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    StatTile(title: "Lights & Loads", value: "\(appState.displayZones.count)", sub: "\(appState.totalPlacedZoneCount) on floor plan", color: .amberAccent)
-                    StatTile(title: "Keypads & Dimmers", value: "\(appState.allWallControls.count)", sub: "\(appState.userStore.keypadPins.count) on floor plan", color: .cyan)
-                    StatTile(title: "Linked Keypads", value: "\(appState.userStore.mirrorGroups.count)", sub: "identical keypad groups", color: .cyan)
-                    StatTile(title: "Linked Buttons", value: "\(linkedBtnGroups.count)", sub: "\(linkedBtnCount) buttons in sync", color: .purple)
+                // Quick Moods from your main Linked / Primary Keypad!
+                if let moodKp = appState.featuredMoodKeypad {
+                    let moodTitle = appState.mirrorGroup(for: moodKp.href)?.name ?? appState.displayName(for: moodKp)
+                    let buttons = moodKp.programmedButtons
+                    if !buttons.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("QUICK MOODS")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .tracking(0.9)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text(moodTitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
+                                ForEach(buttons) { btn in
+                                    let isActive = appState.isButtonCurrentlyActive(btn)
+                                    Button {
+                                        appState.pressButtonLive(btn.href)
+                                    } label: {
+                                        VStack(spacing: 3) {
+                                            Text(btn.displayLabel)
+                                                .font(.caption.weight(.semibold))
+                                                .lineLimit(1)
+                                            if isActive {
+                                                Text("Active")
+                                                    .font(.system(size: 8.5, weight: .bold))
+                                                    .foregroundStyle(.amberAccent)
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 9)
+                                        .padding(.horizontal, 6)
+                                        .background(
+                                            isActive ? Color.amberAccent.opacity(0.18) : Color.white.opacity(0.05),
+                                            in: RoundedRectangle(cornerRadius: 8)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8)
+                                                .stroke(isActive ? Color.amberAccent.opacity(0.85) : Color.white.opacity(0.09), lineWidth: isActive ? 1.4 : 1)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Press \(btn.displayLabel) live on RA3")
+                                }
+                            }
+                        }
+                    }
                 }
 
-                Divider()
+                // Rooms Currently Lit (1-click jump into Room Focus Mode!)
+                if !litRooms.isEmpty {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("LIT RIGHT NOW")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .tracking(0.9)
+                            .foregroundStyle(.secondary)
 
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Getting Started")
-                        .font(.headline)
-                    TipRow(icon: "mappin.and.ellipse", color: .amberAccent, text: "Click the pin icon next to any Light or Keypad in the sidebar, then click where it lives on the floor plan.")
-                    TipRow(icon: "slider.horizontal.3", color: .amberAccent, text: "Click any keypad to immediately edit its buttons and lights in place — or use **Paint** to click lights directly on your floor plan.")
-                    TipRow(icon: "infinity", color: .cyan, text: "Use **Link** anywhere — link identical keypads together, link individual buttons across rooms, or link paired lights into one.")
-                    TipRow(icon: "rays", color: .amberAccent, text: "Click **Locate** on any keypad to flash its wall LEDs, or pulse any light to spot it in your apartment.")
+                        VStack(spacing: 5) {
+                            ForEach(litRooms, id: \.room.id) { item in
+                                Button {
+                                    appState.focusRoom(item.room.id)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Circle()
+                                            .fill(Color.amberAccent)
+                                            .frame(width: 7, height: 7)
+                                        Text(item.room.name)
+                                            .font(.callout.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text("\(item.litCount) on · \(item.avgPct)%")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.amberAccent)
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.07), lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                Divider().opacity(0.5)
+
+                // Compact System Summary Tiles
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    StatTile(title: "Lights & Loads", value: "\(totalZones)", sub: "\(appState.totalPlacedZoneCount) mapped", color: .amberAccent)
+                    StatTile(title: "Wall Controls", value: "\(appState.allWallControls.count)", sub: "\(appState.userStore.keypadPins.count) mapped", color: .cyan)
+                    StatTile(title: "Linked Keypads", value: "\(appState.userStore.mirrorGroups.count)", sub: "synced twins", color: .cyan)
+                    StatTile(title: "Linked Buttons", value: "\(linkedBtnGroups.count)", sub: "shared scenes", color: .purple)
+                }
+
+                // Only show onboarding checklist until the home is mapped
+                if !isMapped {
+                    Divider().opacity(0.5)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Getting Started")
+                            .font(.headline)
+                        TipRow(icon: "mappin.and.ellipse", color: .amberAccent, text: "Click any room on the floor plan to focus it and pin your lights & wallboxes.")
+                        TipRow(icon: "infinity", color: .cyan, text: "Use **Link** anywhere — link identical keypads together, link buttons across rooms, or link paired lights into one.")
+                        TipRow(icon: "sparkles", color: .purple, text: "Press **⌘K** to ask Dimwit Copilot questions or propose whole-home scene updates.")
+                    }
                 }
             }
             .padding(16)
@@ -2566,16 +2701,19 @@ private struct SelectedButtonDirectEditor: View {
                 .help("Scale this scene or auto-generate a trim-safe dimming ladder across the keypad")
             }
 
-            Button {
-                appState.startPainting(button: button, slot: activeSlot)
-            } label: {
-                Label("Paint", systemImage: "paintbrush.pointed.fill")
-                    .font(.caption.weight(.medium))
+            if !draftTargets.isEmpty {
+                Button {
+                    draftTargets = appState.capturedLiveTargets(from: draftTargets)
+                    isDirty = true
+                } label: {
+                    Label("Capture Live", systemImage: "camera.aperture")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .tint(.amberAccent)
+                .controlSize(.small)
+                .help("Snapshot your home’s current real-world light levels into this button (respecting Low-End Trims)")
             }
-            .buttonStyle(.bordered)
-            .tint(.amberAccent)
-            .controlSize(.small)
-            .help("Click lights directly on the floor plan to add or adjust them")
 
             Menu {
                 ForEach(groupedAvailable.keys.sorted(), id: \.self) { rName in
@@ -3095,16 +3233,20 @@ private struct LinkedButtonsInspectorView: View {
 
                 Divider()
 
-                Button {
-                    appState.startPainting(behavior: draft)
-                } label: {
-                    Label("Paint Lights on Floor Plan", systemImage: "paintbrush.pointed.fill")
-                        .font(.callout.weight(.semibold))
-                        .frame(maxWidth: .infinity)
+                if !draft.targets.isEmpty {
+                    Button {
+                        draft.targets = appState.capturedLiveTargets(from: draft.targets)
+                        hasUnsavedChanges = true
+                    } label: {
+                        Label("Capture Current Live Levels", systemImage: "camera.aperture")
+                            .font(.callout.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(draft.swiftColor)
+                    .controlSize(.regular)
+                    .help("Snapshot current real-world brightness for every light in this linked scene")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(draft.swiftColor)
-                .controlSize(.regular)
 
                 TargetListEditorView(
                     targets: $draft.targets,

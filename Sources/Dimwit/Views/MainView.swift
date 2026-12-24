@@ -7,11 +7,13 @@ struct MainView: View {
         @Bindable var state = appState
 
         HStack(spacing: 0) {
-            SidebarView()
-                .frame(width: 286)
-                .clipped()
+            if appState.viewMode == .floorPlan {
+                SidebarView()
+                    .frame(width: 286)
+                    .clipped()
 
-            Divider()
+                Divider()
+            }
 
             Group {
                 switch appState.viewMode {
@@ -21,7 +23,7 @@ struct MainView: View {
                     ConnectionsMapView()
                 }
             }
-            .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
 
             Divider()
@@ -56,37 +58,52 @@ struct MainView: View {
 
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu {
-                    if appState.canResumePhotoMapper {
-                        Button {
-                            appState.resumePhotoMapper()
-                        } label: {
-                            Label("Resume Photo Setup", systemImage: "play.fill")
-                        }
-                        Divider()
-                    }
                     Button {
-                        appState.openPhotoMapperPicker()
+                        appState.exportPrintableCheatSheet()
                     } label: {
-                        Label("Choose Photo Folder…", systemImage: "folder.badge.plus")
+                        Label("Print Lighting Cheat Sheet…", systemImage: "printer")
                     }
-                    if !appState.userStore.resolvedPhotoFiles.isEmpty {
-                        Button(role: .destructive) {
-                            appState.resetPhotoMapperProgress()
+
+                    Divider()
+
+                    Button {
+                        appState.viewMode = .floorPlan
+                        appState.isEditingFloorPlanLayout.toggle()
+                    } label: {
+                        Label(
+                            appState.isEditingFloorPlanLayout ? "Lock Floor Plan Layout" : "Unlock Floor Plan Layout",
+                            systemImage: appState.isEditingFloorPlanLayout ? "lock.fill" : "lock.open"
+                        )
+                    }
+
+                    Divider()
+
+                    Section("Setup & Photo Mapping") {
+                        if appState.canResumePhotoMapper {
+                            Button {
+                                appState.resumePhotoMapper()
+                            } label: {
+                                Label("Resume Photo Setup", systemImage: "play.fill")
+                            }
+                        }
+                        Button {
+                            appState.openPhotoMapperPicker()
                         } label: {
-                            Label("Reset Photo Progress", systemImage: "arrow.counterclockwise")
+                            Label("Map from Photo Folder…", systemImage: "photo.stack")
+                        }
+                        if !appState.userStore.resolvedPhotoFiles.isEmpty {
+                            Button(role: .destructive) {
+                                appState.resetPhotoMapperProgress()
+                            } label: {
+                                Label("Reset Photo Progress", systemImage: "arrow.counterclockwise")
+                            }
                         }
                     }
                 } label: {
-                    Label(appState.canResumePhotoMapper ? "Resume Photos" : "Photos", systemImage: "photo.stack")
-                        .labelStyle(.titleAndIcon)
-                } primaryAction: {
-                    if appState.canResumePhotoMapper {
-                        appState.resumePhotoMapper()
-                    } else {
-                        appState.openPhotoMapperPicker()
-                    }
+                    Label("Tools", systemImage: "gearshape")
+                        .labelStyle(.iconOnly)
                 }
-                .help("Map wallboxes & keypads from a folder of photos")
+                .help("Print Cheat Sheet, Unlock Layout, and Photo Setup")
 
                 Button {
                     appState.showAssistantSheet = true

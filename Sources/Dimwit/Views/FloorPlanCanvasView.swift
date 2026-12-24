@@ -34,7 +34,7 @@ struct FloorPlanCanvasView: View {
                 || appState.photoMapperSession != nil
                 || appState.placementTarget != nil
             let hoverSummary: HoverXRaySummary? = {
-                guard appState.paintingSession == nil, appState.placementTarget == nil, appState.previewButtonHref == nil else { return nil }
+                guard appState.placementTarget == nil, appState.previewButtonHref == nil else { return nil }
                 if let zh = hoveredZoneHref {
                     return appState.hoverSummary(forZone: zh)
                 }
@@ -47,7 +47,7 @@ struct FloorPlanCanvasView: View {
             let isPreviewingButton = previewMap != nil
             let activeSceneTargets: [String: Int]? = {
                 if let pMap = previewMap { return pMap }
-                guard hoverSummary == nil, appState.paintingSession == nil else { return nil }
+                guard hoverSummary == nil else { return nil }
                 switch appState.selection {
                 case .keypad(let kh):
                     guard let btnHref = appState.selectedButtonHref,
@@ -145,8 +145,6 @@ struct FloorPlanCanvasView: View {
                     } else if let target = appState.placementTarget {
                         appState.placePin(for: target, at: planPt, bypassSnap: bypass)
                         placementHoverSnap = nil
-                    } else if appState.paintingSession != nil {
-                        appState.paintingSession?.focusedZoneHref = nil
                     } else if let fpRoom = appState.floorPlanRoom(containingPlanPoint: planPt),
                               let firstRoom = appState.linkedRooms(forFloorPlanRoom: fpRoom.id).first {
                         appState.selection = .area(firstRoom.id)
@@ -197,24 +195,14 @@ struct FloorPlanCanvasView: View {
 
                     ForEach(zFixtures) { fx in
                         let screenPt = transform.toScreen(fx.midpoint)
-                        let paintSession = appState.paintingSession
-                        let paintedTarget = paintSession?.targetsByZone[zone.href]
-                        let isPainting = paintSession != nil
                         let displayLevel: Int = {
-                            if let pt = paintedTarget {
-                                return pt.kind == .dimmed ? pt.level : (pt.switchedOn ? 100 : 0)
-                            }
                             if let pMap = previewMap {
                                 return pMap[zone.href] ?? 0
                             }
-                            return isPainting ? 0 : (appState.zoneLevels[zone.href] ?? 0)
+                            return appState.zoneLevels[zone.href] ?? 0
                         }()
                         let isXRayHighlighted = hoverSummary?.highlightedZones.contains(zone.href) ?? false
                         let highlightLabel: String? = {
-                            if let pt = paintedTarget {
-                                return pt.kind == .dimmed ? "\(pt.level)%" : (pt.switchedOn ? "On" : "Off")
-                            }
-                            if isPainting { return nil }
                             if let pMap = previewMap {
                                 guard let pLvl = pMap[zone.href] else { return nil }
                                 return pLvl > 0 ? (zone.isSwitched ? "On" : "\(pLvl)%") : "Off"
@@ -232,10 +220,9 @@ struct FloorPlanCanvasView: View {
 
                         let isInFocusedRoom = appState.isZoneInFocusedRoom(zone.href)
                         let hasRoomFocus = appState.focusedRoomId != nil
-                        let dimmedByRoomFocus = hasRoomFocus && !isInFocusedRoom && !isPainting && !isPreviewingButton && !isXRayHighlighted && appState.selection != .zone(primaryHref) && !isLightLinkCandidate
+                        let dimmedByRoomFocus = hasRoomFocus && !isInFocusedRoom && !isPreviewingButton && !isXRayHighlighted && appState.selection != .zone(primaryHref) && !isLightLinkCandidate
                         let lightMatchesMapFilter = appState.floorPlanPinFilter == .all
                             || appState.floorPlanPinFilter == .lights
-                            || isPainting
                             || isPreviewingButton
                             || isLightLinkCandidate
                             || appState.selection == .zone(primaryHref)
@@ -245,14 +232,12 @@ struct FloorPlanCanvasView: View {
                             zone: zone,
                             displayName: displayLabel,
                             level: displayLevel,
-                            isSelected: isPainting
-                                ? (paintSession?.focusedZoneHref.map { appState.primaryZoneHref(for: $0) } == primaryHref)
-                                : (hoverSummary == nil && (appState.selection == .zone(primaryHref) || appState.isLocatingZone(primaryHref))),
+                            isSelected: hoverSummary == nil && (appState.selection == .zone(primaryHref) || appState.isLocatingZone(primaryHref)),
                             isLinkedLight: isLinkedLight,
                             isLinkCandidate: isLightLinkCandidate,
-                            isPaintingMode: isPainting || isPreviewingButton,
-                            isIncludedInPaint: isPainting ? (paintedTarget != nil) : (previewMap?[zone.href] != nil),
-                            paintAccent: isPainting ? (paintSession?.accentColor ?? .amberAccent) : .cyan,
+                            isPaintingMode: isPreviewingButton,
+                            isIncludedInPaint: previewMap?[zone.href] != nil,
+                            paintAccent: .cyan,
                             highlightTarget: highlightLabel,
                             isHovered: hoveredZoneHref == zone.href,
                             isDraggable: isLayoutUnlocked,
@@ -262,17 +247,13 @@ struct FloorPlanCanvasView: View {
                             onSelect: {
                                 if let src = appState.lightLinkPickSourceHref, isLightLinkCandidate {
                                     appState.linkLights(sourceHref: src, partnerHref: zone.href)
-                                } else if isPainting {
-                                    appState.toggleZoneInPaint(zone.href)
                                 } else {
                                     appState.selection = .zone(primaryHref)
                                     appState.selectedButtonHref = nil
                                 }
                             },
                             onDoubleTap: {
-                                if !isPainting {
-                                    appState.toggleZone(primaryHref)
-                                }
+                                appState.toggleZone(primaryHref)
                             },
                             onDragSnap: { rawTranslation, bypass in
                                 let rawScreen = CGPoint(x: screenPt.x + rawTranslation.width, y: screenPt.y + rawTranslation.height)
@@ -456,53 +437,39 @@ struct FloorPlanCanvasView: View {
                     }
                 }
 
-                // 4a. Visual Scene Painting Banner & Floating Quick Slider
-                if let sess = appState.paintingSession {
-                    VStack {
-                        HStack(spacing: 10) {
-                            Image(systemName: "paintbrush.pointed.fill")
-                                .foregroundStyle(sess.accentColor)
-                            Text("Painting **\(sess.title)** · \(sess.targetsByZone.count) light\(sess.targetsByZone.count == 1 ? "" : "s")")
-                                .font(.callout)
-                            Text("Click lights on the plan")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Button("Cancel") {
-                                appState.cancelPaintSession()
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            Button("Save to RA3") {
-                                Task { await appState.commitPaintSession() }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(sess.accentColor)
-                            .controlSize(.small)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(sess.accentColor.opacity(0.75), lineWidth: 1.4))
-                        .shadow(radius: 12)
-                        .padding(.top, 14)
-
-                        Spacer()
-
-                        if let focusHref = sess.focusedZoneHref,
-                           let target = sess.targetsByZone[focusHref],
-                           let zone = appState.zoneByHref[focusHref] {
-                            let primaryHref = appState.primaryZoneHref(for: focusHref)
-                            PaintZoneFloatingBar(
-                                title: appState.lightFullDisplayName(for: zone),
-                                target: target,
-                                lowEndTrim: appState.lowEndTrim(for: primaryHref),
-                                previewImage: appState.preferredPreviewImage(for: primaryHref)?.image,
-                                onUpdate: { appState.updatePaintedTarget($0) },
-                                onRemove: { appState.removeZoneFromPaint(focusHref) }
-                            )
-                            .padding(.bottom, 58)
-                        }
+                // 4a. Live Activity Ripple & Whimsical Toast (when a physical switch or light changes live!)
+                if let evt = appState.liveActivityEvent {
+                    if let planPt = evt.planPoint {
+                        LiveActivityRippleView(color: evt.isAmber ? .amberAccent : .cyan)
+                            .id(evt.id)
+                            .position(transform.toScreen(planPt))
+                            .allowsHitTesting(false)
                     }
+
+                    VStack {
+                        HStack(spacing: 7) {
+                            Image(systemName: evt.isAmber ? "lightbulb.fill" : "hand.tap.fill")
+                                .font(.caption2)
+                                .foregroundStyle(evt.isAmber ? Color.amberAccent : Color.cyan)
+                            Text(evt.title)
+                                .font(.caption.weight(.semibold))
+                            Text("→")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                            Text(evt.detail)
+                                .font(.caption.bold())
+                                .foregroundStyle(evt.isAmber ? Color.amberAccent : Color.cyan)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke((evt.isAmber ? Color.amberAccent : Color.cyan).opacity(0.45), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.35), radius: 8)
+                        .padding(.top, 14)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
                 }
 
                 // 4a1. Photo Mapper Floating Placement Banner
@@ -641,7 +608,6 @@ struct FloorPlanCanvasView: View {
                     }
                 } else if appState.isEditingFloorPlanLayout
                             && appState.photoMapperSession == nil
-                            && appState.paintingSession == nil
                             && appState.locateSession == nil {
                     VStack {
                         HStack(spacing: 10) {
@@ -699,7 +665,6 @@ struct FloorPlanCanvasView: View {
                    let selKp = appState.keypadByHref[selKpHref],
                    selKp.isPrimaryKeypad,
                    !selKp.programmedButtons.isEmpty,
-                   appState.paintingSession == nil,
                    appState.placementTarget == nil,
                    appState.photoMapperSession == nil {
                     VStack {
@@ -849,8 +814,6 @@ struct FloorPlanCanvasView: View {
                     appState.cancelPhotoMapper()
                 } else if appState.locateSession != nil {
                     appState.stopLocate()
-                } else if appState.paintingSession != nil {
-                    appState.cancelPaintSession()
                 } else if appState.lightLinkPickSourceHref != nil {
                     appState.lightLinkPickSourceHref = nil
                 } else if appState.mirrorPickSourceHref != nil {
@@ -1482,7 +1445,6 @@ struct FloorPlanCanvasView: View {
             let isActive = appState.selection == .zone(zone.href)
                 || hoveredZoneHref == zone.href
                 || appState.highlightedZones[zone.href] != nil
-                || appState.paintingSession?.targetsByZone[zone.href] != nil
                 || appState.showCircuitsOverlay
             guard isActive else { continue }
 
@@ -1666,7 +1628,6 @@ struct FloorPlanCanvasView: View {
     }
 
     private func drawConnectionBeams(in ctx: inout GraphicsContext, t: PlanTransform) {
-        guard appState.paintingSession == nil else { return }
         let highlightedZones = appState.highlightedZones
         let highlightedKeypads = appState.highlightedKeypads
         guard !highlightedZones.isEmpty && !highlightedKeypads.isEmpty else { return }
@@ -2137,116 +2098,26 @@ private struct HoverXRayCardView: View {
     }
 }
 
-// MARK: - Floating Visual Scene Paint Bar (Bottom Center during Painting)
+// MARK: - Whimsical Live Activity Ripple (Expands when a physical switch or light changes!)
 
-private struct PaintZoneFloatingBar: View {
-    let title: String
-    let target: BehaviorTarget
-    var lowEndTrim: Int? = nil
-    let previewImage: NSImage?
-    let onUpdate: (BehaviorTarget) -> Void
-    let onRemove: () -> Void
-
-    private func clampedLevel(_ raw: Int) -> Int {
-        let c = max(0, min(100, raw))
-        if c > 0, let minTrim = lowEndTrim, c < minTrim { return minTrim }
-        return c
-    }
+private struct LiveActivityRippleView: View {
+    let color: Color
+    @State private var expanded = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            if let img = previewImage {
-                Image(nsImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.caption.bold())
-                if target.kind == .dimmed {
-                    HStack(spacing: 5) {
-                        Button {
-                            var copy = target
-                            let next = target.level - 1
-                            if let minTrim = lowEndTrim, target.level == minTrim {
-                                copy.level = 0
-                            } else {
-                                copy.level = clampedLevel(next)
-                            }
-                            onUpdate(copy)
-                        } label: {
-                            Image(systemName: "minus")
-                                .font(.system(size: 9, weight: .bold))
-                                .frame(width: 18, height: 18)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-
-                        Slider(
-                            value: Binding(
-                                get: { Double(target.level) },
-                                set: {
-                                    var copy = target
-                                    copy.level = clampedLevel(Int($0.rounded()))
-                                    onUpdate(copy)
-                                }
-                            ),
-                            in: 0...100,
-                            step: 1
-                        )
-                        .tint(.amberAccent)
-                        .frame(width: 135)
-
-                        Button {
-                            var copy = target
-                            if let minTrim = lowEndTrim, target.level == 0 {
-                                copy.level = minTrim
-                            } else {
-                                copy.level = clampedLevel(target.level + 1)
-                            }
-                            onUpdate(copy)
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 9, weight: .bold))
-                                .frame(width: 18, height: 18)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-
-                        Text("\(target.level)%")
-                            .font(.caption.bold().monospacedDigit())
-                            .foregroundStyle(.amberAccent)
-                            .frame(width: 34, alignment: .trailing)
-                    }
-                } else {
-                    Toggle(target.switchedOn ? "On" : "Off", isOn: Binding(
-                        get: { target.switchedOn },
-                        set: {
-                            var copy = target
-                            copy.switchedOn = $0
-                            onUpdate(copy)
-                        }
-                    ))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                }
-            }
-
-            Button(role: .destructive, action: onRemove) {
-                Label("Remove", systemImage: "trash")
-                    .font(.caption2)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+        ZStack {
+            Circle()
+                .stroke(color.opacity(expanded ? 0.0 : 0.85), lineWidth: expanded ? 1.0 : 2.5)
+                .frame(width: expanded ? 64 : 14, height: expanded ? 64 : 14)
+            Circle()
+                .fill(color.opacity(expanded ? 0.0 : 0.25))
+                .frame(width: expanded ? 48 : 10, height: expanded ? 48 : 10)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.amberAccent.opacity(0.55), lineWidth: 1))
-        .shadow(radius: 12)
+        .onAppear {
+            withAnimation(.easeOut(duration: 1.4)) {
+                expanded = true
+            }
+        }
     }
 }
 

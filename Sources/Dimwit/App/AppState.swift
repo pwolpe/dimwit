@@ -103,19 +103,19 @@ struct BlueprintSnapResult: Equatable {
     let badge: String?
 }
 
-enum ScenePaintOrigin: Equatable {
-    case behavior(UUID)
-    case button(buttonHref: String, slot: PresetSlot)
-}
+struct LiveActivityEvent: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case keypadPress(deviceHref: String, buttonLabel: String)
+        case zoneChange(zoneHref: String, levelText: String)
+    }
 
-struct ScenePaintSession: Equatable {
-    let origin: ScenePaintOrigin
+    let id = UUID()
+    let kind: Kind
     let title: String
-    let accentHex: String
-    var targetsByZone: [String: BehaviorTarget]
-    var focusedZoneHref: String?
-
-    var accentColor: Color { Color(hex: accentHex) }
+    let detail: String
+    let planPoint: CGPoint?
+    let isAmber: Bool
+    let timestamp: Date = Date()
 }
 
 struct LinkedLightButtonMismatch: Identifiable {
@@ -241,7 +241,7 @@ final class AppState {
     var previewButtonHref: String?         // Hover-previewing a button's scene live on the Floor Plan!
     var previewSlot: PresetSlot = .primary
     var placementTarget: PlacementTarget?
-    var paintingSession: ScenePaintSession?
+    var liveActivityEvent: LiveActivityEvent?  // Live whimsical ripple & toast when a physical switch/light changes!
     var auditWarningCount: Int = 0
     var showCircuitsOverlay: Bool = false
     var isEditingFloorPlanLayout: Bool = false // Locked by default so pins cannot be bumped accidentally
@@ -286,6 +286,7 @@ final class AppState {
     private var lastDimSentAt: [String: Date] = [:]
     private var linkedGroupSuppressUntil: [UUID: Date] = [:]
     private var pulseClearTask: Task<Void, Never>?
+    private var activityClearTask: Task<Void, Never>?
     private var locateTask: Task<Void, Never>?
     private var photoScanTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
@@ -1785,12 +1786,34 @@ final class AppState {
         lastPressedKeypadHref = btn.deviceHref
         lastPressedTimestamp = Date()
 
+        if let kp = keypadByHref[btn.deviceHref] {
+            let pt = gangPin(for: kp)?.point
+            emitLiveActivity(LiveActivityEvent(
+                kind: .keypadPress(deviceHref: kp.href, buttonLabel: btn.displayLabel),
+                title: displayName(for: kp),
+                detail: btn.displayLabel,
+                planPoint: pt,
+                isAmber: false
+            ))
+        }
+
         pulseClearTask?.cancel()
         pulseClearTask = Task {
             try? await Task.sleep(for: .seconds(2.2))
             if !Task.isCancelled {
                 self.lastPressedKeypadHref = nil
                 self.lastPressedButtonHref = nil
+            }
+        }
+    }
+
+    private func emitLiveActivity(_ event: LiveActivityEvent) {
+        liveActivityEvent = event
+        activityClearTask?.cancel()
+        activityClearTask = Task {
+            try? await Task.sleep(for: .seconds(3.2))
+            if !Task.isCancelled, self.liveActivityEvent?.id == event.id {
+                self.liveActivityEvent = nil
             }
         }
     }
@@ -1806,6 +1829,21 @@ final class AppState {
             if prev != nil && prev != lvl {
                 changedZones.append((href, lvl))
             }
+        }
+
+        // Emit a gentle live ripple for individual wall dimmer/switch changes (when not triggered by a button press toast)
+        if changedZones.count == 1,
+           lastPressedKeypadHref == nil,
+           let (zh, lvl) = changedZones.first,
+           let z = zoneByHref[zh] {
+            let lvlText = z.isSwitched ? (lvl > 0 ? "On" : "Off") : "\(lvl)%"
+            emitLiveActivity(LiveActivityEvent(
+                kind: .zoneChange(zoneHref: zh, levelText: lvlText),
+                title: "\(roomName(for: z)) · \(lightDisplayName(for: z))",
+                detail: lvlText,
+                planPoint: circuitAnchorPoint(for: zh),
+                isAmber: lvl > 0
+            ))
         }
 
         // Only mirror single-zone or explicit physical/app updates (not initial 48-zone bulk snapshot!)
@@ -2565,7 +2603,6 @@ final class AppState {
         stopLocate()
         photoScanTask?.cancel()
         placementTarget = nil
-        paintingSession = nil
         mirrorPickSourceHref = nil
         lightLinkPickSourceHref = nil
 
@@ -3355,125 +3392,66 @@ final class AppState {
         saveUserStore()
     }
 
-    // MARK: - Visual Scene Painting on Floor Plan
+    // MARK: - Capture Current Look (Snapshot Live Room/Home Levels -> Button!) & Printable Cheat Sheet
 
-    func startPainting(behavior: LightingBehavior) {
-        let map = Dictionary(uniqueKeysWithValues: behavior.targets.map { ($0.zoneHref, $0) })
-        paintingSession = ScenePaintSession(
-            origin: .behavior(behavior.id),
-            title: behavior.name,
-            accentHex: behavior.colorHex,
-            targetsByZone: map,
-            focusedZoneHref: nil
-        )
-        viewMode = .floorPlan
-        placementTarget = nil
-        mirrorPickSourceHref = nil
-    }
-
-    func startPainting(button: LutronButton, slot: PresetSlot) {
-        // If this button is linked to a Shared Scene, paint that Shared Scene directly!
-        if let ptr = pointer(for: button.href, slot: slot), let beh = behaviorById[ptr.behaviorId] {
-            startPainting(behavior: beh)
-            return
-        }
-        let assigns = presetHref(for: button, slot: slot).flatMap { assignmentsByPreset[$0] } ?? []
-        var map: [String: BehaviorTarget] = [:]
-        for a in assigns {
-            map[a.zoneHref] = BehaviorTarget(
-                zoneHref: a.zoneHref,
-                kind: a.kind,
-                level: a.level ?? 0,
-                switchedOn: a.switchedOn ?? false,
-                fadeTime: a.fadeTime,
-                delayTime: a.delayTime
-            )
-        }
-        let kpName = keypadByHref[button.deviceHref].map { displayName(for: $0) } ?? "Keypad"
-        paintingSession = ScenePaintSession(
-            origin: .button(buttonHref: button.href, slot: slot),
-            title: "\(kpName) · \(button.displayLabel)",
-            accentHex: "#F59E0B",
-            targetsByZone: map,
-            focusedZoneHref: nil
-        )
-        viewMode = .floorPlan
-        placementTarget = nil
-        mirrorPickSourceHref = nil
-    }
-
-    func toggleZoneInPaint(_ zoneHref: String) {
-        guard var sess = paintingSession, let zone = zoneByHref[zoneHref] else { return }
-        let memberHrefs = linkedLightGroup(for: zoneHref)?.zoneHrefs ?? [zoneHref]
-
-        if sess.targetsByZone[zoneHref] != nil {
-            if sess.focusedZoneHref == zoneHref {
-                for h in memberHrefs { sess.targetsByZone.removeValue(forKey: h) }
-                sess.focusedZoneHref = nil
+    /// Snapshots current live RA3 levels into a list of BehaviorTargets, respecting every light's Low-End Trim!
+    func capturedLiveTargets(from existing: [BehaviorTarget]) -> [BehaviorTarget] {
+        existing.map { t in
+            var copy = t
+            let live = zoneLevels[t.zoneHref] ?? 0
+            if t.kind == .switched {
+                copy.switchedOn = live > 0
+                copy.level = 0
             } else {
-                sess.focusedZoneHref = zoneHref
+                var lvl = max(0, min(100, live))
+                if lvl > 0, let minTrim = lowEndTrim(for: primaryZoneHref(for: t.zoneHref)), lvl < minTrim {
+                    lvl = minTrim
+                }
+                copy.level = lvl
             }
+            return copy
+        }
+    }
+
+    /// Exports a live printable HTML cheat sheet of the entire home's keypads & opens it in the browser.
+    func exportPrintableCheatSheet() {
+        if let url = CheatSheetExporter.exportAndOpen(from: self) {
+            statusBanner = "Opened \(url.lastPathComponent) — press ⌘P to print"
+            clearStatusBannerSoon()
         } else {
-            let live = zoneLevels[zoneHref] ?? 100
-            let lvl = live > 0 ? live : 100
-            for h in memberHrefs {
-                let z = zoneByHref[h] ?? zone
-                sess.targetsByZone[h] = BehaviorTarget(
-                    zoneHref: h,
-                    kind: z.isSwitched ? .switched : .dimmed,
-                    level: lvl,
-                    switchedOn: true,
-                    fadeTime: "2",
-                    delayTime: "0"
-                )
+            lastError = "Could not export lighting cheat sheet."
+        }
+    }
+
+    /// Returns whether a keypad button's programmed preset currently matches live RA3 light levels (within ±2%).
+    func isButtonCurrentlyActive(_ button: LutronButton, slot: PresetSlot = .primary) -> Bool {
+        guard let pHref = presetHref(for: button, slot: slot),
+              let assigns = assignmentsByPreset[pHref],
+              !assigns.isEmpty else { return false }
+        for a in assigns {
+            let live = zoneLevels[a.zoneHref] ?? 0
+            if a.kind == .switched {
+                let wantOn = a.switchedOn ?? false
+                if (live > 0) != wantOn { return false }
+            } else {
+                let want = a.level ?? 0
+                if abs(live - want) > 2 { return false }
             }
-            sess.focusedZoneHref = zoneHref
         }
-        paintingSession = sess
+        return true
     }
 
-    func updatePaintedTarget(_ target: BehaviorTarget) {
-        guard var sess = paintingSession else { return }
-        let memberHrefs = linkedLightGroup(for: target.zoneHref)?.zoneHrefs ?? [target.zoneHref]
-        for h in memberHrefs {
-            var copy = target
-            copy.zoneHref = h
-            sess.targetsByZone[h] = copy
+    /// Featured main-space mood buttons (prefers first Linked Keypad group, or the keypad with the most multi-room buttons).
+    var featuredMoodKeypad: LutronKeypadDevice? {
+        if let firstGroup = userStore.mirrorGroups.first,
+           let leadHref = firstGroup.keypadHrefs.first,
+           let lead = keypadByHref[leadHref],
+           lead.programmedButtons.count >= 3 {
+            return lead
         }
-        paintingSession = sess
-    }
-
-    func removeZoneFromPaint(_ zoneHref: String) {
-        guard var sess = paintingSession else { return }
-        let memberHrefs = linkedLightGroup(for: zoneHref)?.zoneHrefs ?? [zoneHref]
-        for h in memberHrefs {
-            sess.targetsByZone.removeValue(forKey: h)
+        return primaryKeypads.max { a, b in
+            a.programmedButtons.count < b.programmedButtons.count
         }
-        if sess.focusedZoneHref == zoneHref { sess.focusedZoneHref = nil }
-        paintingSession = sess
-    }
-
-    func commitPaintSession() async {
-        guard let sess = paintingSession else { return }
-        let sortedTargets = sess.targetsByZone.values.sorted {
-            (zoneByHref[$0.zoneHref]?.displayName ?? $0.zoneHref) <
-            (zoneByHref[$1.zoneHref]?.displayName ?? $1.zoneHref)
-        }
-        paintingSession = nil
-
-        switch sess.origin {
-        case .behavior(let behId):
-            guard var beh = behaviorById[behId] else { return }
-            beh.targets = sortedTargets
-            await saveBehaviorAndPushAll(beh)
-        case .button(let btnHref, let slot):
-            guard let btn = buttonByHref[btnHref] else { return }
-            await saveButtonTargetsInPlace(button: btn, slot: slot, targets: sortedTargets)
-        }
-    }
-
-    func cancelPaintSession() {
-        paintingSession = nil
     }
 
     // MARK: - OOP Shared Behaviors ("Classes") & Pointer Operations

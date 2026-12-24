@@ -76,6 +76,19 @@ struct ConnectionsMapView: View {
                     .help("Generate crisp 1-line plain-English summaries for every multi-light scene using Gemini")
                 }
 
+                Button {
+                    appState.exportPrintableCheatSheet()
+                } label: {
+                    Label("Cheat Sheet", systemImage: "printer")
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.06), in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.9))
+                }
+                .buttonStyle(.plain)
+                .help("Open a printable HTML cheat sheet of every keypad & button")
+
                 HStack(spacing: 12) {
                     Label("Turning On", systemImage: "sun.max.fill")
                         .foregroundStyle(.amberAccent)
@@ -469,7 +482,7 @@ struct ConnectionsMapView: View {
 
                 // 3. Affected Rooms (Clean expandable Room Cards — drill down on demand!)
                 if affectedRooms.isEmpty {
-                    emptyCard("No lights are assigned to this button yet. Click **Paint on Plan** to assign lights visually.")
+                    emptyCard("No lights are assigned to this button yet. Select it in the Inspector on the right to add lights.")
                 } else {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -546,21 +559,25 @@ struct ConnectionsMapView: View {
         isAI: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 5) {
                     switch target {
                     case .behavior(let beh):
                         let links = appState.linkedButtons(for: beh.id)
-                        HStack(spacing: 7) {
+                        HStack(spacing: 8) {
                             Circle().fill(beh.swiftColor).frame(width: 10, height: 10)
                             Text(beh.name)
                                 .font(.title3.bold())
-                            Text("Linked Button · \(links.count) synced")
+                                .lineLimit(1)
+                        }
+                        HStack(spacing: 6) {
+                            Label("Linked Button · \(links.count) synced", systemImage: "infinity")
                                 .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2.5)
                                 .background(beh.swiftColor.opacity(0.18), in: Capsule())
                                 .foregroundStyle(beh.swiftColor)
+                                .fixedSize()
                         }
                         let syncedNames = links.map { "\(appState.roomName(for: $0.keypad)) · \($0.button.displayLabel)" }.joined(separator: "  ∞  ")
                         Text(syncedNames)
@@ -569,72 +586,53 @@ struct ConnectionsMapView: View {
                     case .button(let kp, let btn, _):
                         let mg = appState.mirrorGroup(for: kp.href)
                         let beh = appState.pointer(for: btn.href, slot: .primary).flatMap { appState.behaviorById[$0.behaviorId] }
-                        HStack(spacing: 7) {
-                            Text("\(mg?.name ?? appState.displayName(for: kp)) · \(btn.displayLabel)")
-                                .font(.title3.bold())
+                        Text("\(mg?.name ?? appState.displayName(for: kp)) · \(btn.displayLabel)")
+                            .font(.title3.bold())
+                            .lineLimit(1)
+
+                        HStack(spacing: 6) {
+                            Text("\(affectedRoomCount) room\(affectedRoomCount == 1 ? "" : "s") · \(assigns.count) light\(assigns.count == 1 ? "" : "s")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+
                             if mg != nil {
                                 Label("Linked Keypad", systemImage: "infinity")
                                     .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 2.5)
                                     .background(Color.cyan.opacity(0.16), in: Capsule())
                                     .foregroundStyle(.cyan)
+                                    .fixedSize()
                             }
                             if let beh {
                                 Label(beh.name, systemImage: "infinity")
                                     .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 2.5)
                                     .background(beh.swiftColor.opacity(0.18), in: Capsule())
                                     .foregroundStyle(beh.swiftColor)
+                                    .fixedSize()
                             }
                         }
-                        Text("\(affectedRoomCount) room\(affectedRoomCount == 1 ? "" : "s") · \(assigns.count) light\(assigns.count == 1 ? "" : "s")")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     case .keypadOverview:
                         EmptyView()
                     }
                 }
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                HStack(spacing: 8) {
-                    switch target {
-                    case .button(_, let btn, let slot):
-                        Button {
-                            appState.pressButtonLive(btn.href)
-                        } label: {
-                            Label("Press Live", systemImage: "play.fill")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Button {
-                            appState.viewMode = .floorPlan
-                            appState.startPainting(button: btn, slot: slot)
-                        } label: {
-                            Label("Paint on Plan", systemImage: "paintbrush.pointed.fill")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.cyan)
-                        .controlSize(.small)
-                    case .behavior(let beh):
-                        Button {
-                            appState.viewMode = .floorPlan
-                            appState.startPainting(behavior: beh)
-                        } label: {
-                            Label("Paint on Plan", systemImage: "paintbrush.pointed.fill")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(beh.swiftColor)
-                        .controlSize(.small)
-                    case .keypadOverview:
-                        EmptyView()
+                if case .button(_, let btn, _) = target {
+                    Button {
+                        appState.pressButtonLive(btn.href)
+                    } label: {
+                        Label("Press Live", systemImage: "play.fill")
+                            .font(.caption.weight(.semibold))
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.cyan)
+                    .controlSize(.small)
+                    .fixedSize()
                 }
             }
 
@@ -956,15 +954,19 @@ private struct BlastRadiusMiniPlanView: View {
                                 ctx.stroke(path, with: .color(borderCol), style: StrokeStyle(lineWidth: isSelected ? 2.0 : 1.2, dash: [4, 3]))
                             }
 
-                            let pt = transform.toScreen(room.labelPoint)
-                            let labelStr = anyOn ? "\(avgLit)%" : "OFF"
-                            let labelColor: Color = anyOn ? .amberAccent : .cyan
-                            let resolved = ctx.resolve(
-                                Text(labelStr)
-                                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(labelColor)
-                            )
-                            ctx.draw(resolved, at: pt, anchor: .center)
+                            // Crisp room target label centered inside rooms wide enough to fit cleanly (no overlapping hallway numbers!)
+                            let bounds = path.boundingRect
+                            if bounds.width >= 30 && bounds.height >= 18 {
+                                let pt = transform.toScreen(room.labelPoint)
+                                let labelStr = anyOn ? "\(avgLit)%" : "OFF"
+                                let labelColor: Color = anyOn ? .amberAccent : .cyan
+                                let resolved = ctx.resolve(
+                                    Text(labelStr)
+                                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(labelColor)
+                                )
+                                ctx.draw(resolved, at: pt, anchor: .center)
+                            }
                         } else {
                             ctx.fill(path, with: .color(Color(red: 0.105, green: 0.115, blue: 0.140).opacity(0.75)))
                             ctx.stroke(path, with: .color(Color.white.opacity(0.06)), lineWidth: 0.5)
