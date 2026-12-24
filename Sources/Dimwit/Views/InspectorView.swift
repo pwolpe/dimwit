@@ -3479,6 +3479,8 @@ private struct RoomLightRow: View {
     @Environment(AppState.self) private var appState
     let zone: LutronZone
 
+    @State private var isHovered = false
+
     var body: some View {
         let group = appState.linkedLightGroup(for: zone.href)
         let primaryHref = appState.primaryZoneHref(for: zone.href)
@@ -3499,11 +3501,13 @@ private struct RoomLightRow: View {
         let cardBorder: Color = {
             if isPinningThis { return Color.cyan.opacity(0.85) }
             if isPulsing { return Color.amberAccent.opacity(0.85) }
+            if isHovered { return Color.white.opacity(0.18) }
             return Color.white.opacity(0.08)
         }()
         let cardBg: Color = {
             if isPinningThis { return Color.cyan.opacity(0.10) }
             if isPulsing { return Color.amberAccent.opacity(0.10) }
+            if isHovered { return Color.white.opacity(0.075) }
             return Color.white.opacity(0.045)
         }()
 
@@ -3553,18 +3557,10 @@ private struct RoomLightRow: View {
                     .foregroundStyle(isOn ? Color.amberAccent : Color.secondary)
                     .frame(minWidth: 32, alignment: .trailing)
 
-                Button {
-                    appState.selection = .zone(primaryHref)
-                    appState.selectedButtonHref = nil
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Open full details (Low-End Trim, Links, Controlled By)")
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isHovered ? Color.primary : Color.secondary.opacity(0.65))
+                    .frame(width: 14)
             }
 
             // Bottom Line: Pulse + Pin + Inline Dimmer Slider (all without leaving the room!)
@@ -3658,12 +3654,20 @@ private struct RoomLightRow: View {
         .padding(.vertical, 8)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(cardBorder, lineWidth: (isPulsing || isPinningThis) ? 1.4 : 1))
+        .contentShape(RoundedRectangle(cornerRadius: 9))
+        .onHover { isHovered = $0 }
+        .onTapGesture {
+            appState.selection = .zone(primaryHref)
+            appState.selectedButtonHref = nil
+        }
     }
 }
 
 private struct RoomWallboxRow: View {
     @Environment(AppState.self) private var appState
     let wallbox: AppState.RoomWallboxGroup
+
+    @State private var isHovered = false
 
     var body: some View {
         let lead = wallbox.lead
@@ -3694,10 +3698,12 @@ private struct RoomWallboxRow: View {
         }()
         let cardBorder: Color = {
             if isPinningThis || isFlashing { return Color.cyan.opacity(0.85) }
+            if isHovered { return Color.white.opacity(0.18) }
             return Color.white.opacity(0.08)
         }()
         let cardBg: Color = {
             if isPinningThis || isFlashing { return Color.cyan.opacity(0.10) }
+            if isHovered { return Color.white.opacity(0.075) }
             return Color.white.opacity(0.045)
         }()
 
@@ -3709,21 +3715,9 @@ private struct RoomWallboxRow: View {
                     .frame(width: 20)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    if let stHref = lead.controlStationHref, !isMulti {
-                        InlineEditableField(
-                            value: lead.stationName,
-                            placeholder: "Control Name",
-                            badge: nil,
-                            font: .callout.weight(.semibold),
-                            onCommit: { newName in
-                                Task { await appState.renameControlStation(stHref, to: newName) }
-                            }
-                        )
-                    } else {
-                        Text(isMulti ? appState.gangDisplayName(for: devices) : appState.displayName(for: lead))
-                            .font(.callout.weight(.semibold))
-                            .lineLimit(1)
-                    }
+                    Text(isMulti ? appState.gangDisplayName(for: devices) : appState.displayName(for: lead))
+                        .font(.callout.weight(.semibold))
+                        .lineLimit(1)
 
                     let allSlots = appState.orderedWallboxSlots(for: devices)
                     if allSlots.count > 1 {
@@ -3762,18 +3756,10 @@ private struct RoomWallboxRow: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Button {
-                    appState.selection = .keypad(lead.href)
-                    appState.selectedButtonHref = nil
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 20, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Open full wallbox & button editor")
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isHovered ? Color.primary : Color.secondary.opacity(0.65))
+                    .frame(width: 14)
             }
 
             HStack(spacing: 6) {
@@ -3811,19 +3797,18 @@ private struct RoomWallboxRow: View {
                 .help(isPlaced ? "Click to move this wallbox on the floor plan" : "Click the zoomed floor plan wall to place this wallbox")
 
                 Spacer(minLength: 0)
-
-                Button("Edit") {
-                    appState.selection = .keypad(lead.href)
-                    appState.selectedButtonHref = nil
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(cardBorder, lineWidth: (isFlashing || isPinningThis) ? 1.4 : 1))
+        .contentShape(RoundedRectangle(cornerRadius: 9))
+        .onHover { isHovered = $0 }
+        .onTapGesture {
+            appState.selection = .keypad(lead.href)
+            appState.selectedButtonHref = nil
+        }
     }
 }
 
