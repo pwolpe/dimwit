@@ -118,6 +118,26 @@ struct ActiveLocateSession: Equatable {
     }
 }
 
+struct HoverXRaySummary {
+    let entityKey: String
+    let title: String
+    let subtitle: String
+    let roleBadge: String
+    let roleColorName: String // "amber", "green", "cyan", "teal"
+    let electricityLine: String?
+    let linkLine: String?
+    let wirelessLine: String?
+
+    // Graph overlays for live Hover X-Ray on Floor Plan
+    let hardwiredPairs: [(deviceHref: String, zoneHref: String, isPrimary: Bool)]
+    let wirelessPairs: [(deviceHref: String, zoneHref: String)]
+    let linkedZoneHrefs: [String]
+    let linkedKeypadHrefs: [String]
+    let buttonPeerKeypadHrefs: [String]
+    let highlightedZones: Set<String>
+    let highlightedKeypads: Set<String>
+}
+
 struct ControllingButtonRef: Identifiable, Hashable {
     let keypad: LutronKeypadDevice
     let button: LutronButton
@@ -162,7 +182,11 @@ final class AppState {
     var linearDrawStart: CGPoint?          // First click point when drawing a 2-point LED strip
     var paintingSession: ScenePaintSession?
     var showCircuitsOverlay: Bool = false
+    var isEditingFloorPlanLayout: Bool = false // Locked by default so pins cannot be bumped accidentally
     var showWallDimmersInSidebar: Bool = true
+    var aiExplanationCache: [String: String] = [:]
+    var aiExplainingKey: String?
+    var aiExplanationError: String?
     var mirrorPickSourceHref: String?      // when non-nil, compatible keypads pulse on Floor Plan!
     var lightLinkPickSourceHref: String?   // when non-nil, compatible lights pulse warm gold on Floor Plan!
     var pendingMirrorLink: PendingMirrorLink?
@@ -2406,23 +2430,13 @@ final class AppState {
     func placePin(for target: PlacementTarget, at point: CGPoint) {
         switch target {
         case .fixture(let zHref, let kind):
-            if kind.isLinear {
-                if let start = linearDrawStart {
-                    let fx = ZoneFixture(kind: kind, x: start.x, y: start.y, x2: point.x, y2: point.y)
-                    userStore.zoneFixtures[zHref, default: []].append(fx)
-                    linearDrawStart = nil
-                    placementTarget = nil
-                    selection = .zone(zHref)
-                } else {
-                    linearDrawStart = point
-                    return
-                }
-            } else {
-                let fx = ZoneFixture(kind: kind, x: point.x, y: point.y)
-                userStore.zoneFixtures[zHref, default: []].append(fx)
-                placementTarget = nil
-                selection = .zone(zHref)
-            }
+            // Simple, single-click architectural dot placement (no multi-click lines)
+            let normalizedKind: FixtureVisualKind = kind.isLinear ? .downlight : kind
+            let fx = ZoneFixture(kind: normalizedKind, x: point.x, y: point.y)
+            userStore.zoneFixtures[zHref, default: []].append(fx)
+            linearDrawStart = nil
+            placementTarget = nil
+            selection = .zone(primaryZoneHref(for: zHref))
         case .keypad(let href):
             let isSensor = keypadByHref[href]?.isOccupancySensor ?? false
             let finalPt = isSensor ? point : snapPointToNearestWall(point).point
@@ -3413,5 +3427,339 @@ final class AppState {
         } catch {
             lastError = error.localizedDescription
         }
+    }
+
+    // MARK: - Live Hover X-Ray & Plain-English / AI Explanations
+
+    /// Instant (<1ms) physical + logical connection summary for hovering a light fixture on the floor plan.
+    func hoverSummary(forZone zoneHref: String) -> HoverXRaySummary? {
+        guard let zone = zoneByHref[zoneHref] else { return nil }
+        let level = zoneLevels[zoneHref] ?? 0
+        let levelText = zone.isSwitched ? (level > 0 ? "On" : "Off") : "\(level)%"
+        let room = roomName(for: zone)
+        let roleBadge = zone.isSwitched ? "Switched Load" : "Dimmed Load"
+
+        // 1. Physical hardwired dimmer/switch carrying electricity to THIS specific circuit
+        let directHardwired = allWallControls.filter { $0.localZoneHrefs.contains(zoneHref) }
+        var hardwiredPairs: [(String, String, Bool)] = directHardwired.map { ($0.href, zoneHref, true) }
+
+        let linkedGroup = linkedLightGroup(for: zoneHref)
+        let siblingZoneHrefs = linkedGroup?.zoneHrefs.filter { $0 != zoneHref } ?? []
+        for sibHref in siblingZoneHrefs {
+            for ctrl in allWallControls where ctrl.localZoneHrefs.contains(sibHref) {
+                hardwiredPairs.append((ctrl.href, sibHref, false))
+            }
+        }
+
+        let electricityLine: String
+        if !directHardwired.isEmpty {
+            let names = directHardwired.map { "\(roomName(for: $0)) · \(displayName(for: $0))" }.joined(separator: ", ")
+            let suffix = directHardwired.allSatisfy({ $0.isPrimaryKeypad }) ? " (hybrid keypad local load)" : " (physical hardwired load)"
+            electricityLine = "Wired to \(names)\(suffix)"
+        } else {
+            electricityLine = "Remote / panel-wired circuit (no local wall dimmer mapped)"
+        }
+
+        // 2. Linked Lights
+        var linkLine: String? = nil
+        if let grp = linkedGroup {
+            let siblingNames = siblingZoneHrefs.compactMap { zoneByHref[$0]?.name }.joined(separator: " + ")
+            linkLine = "Linked with \(siblingNames) → controlled together as \"\(grp.name)\""
+        }
+
+        // 3. Wireless keypad buttons + motion sensors controlling this light
+        let buttonRefs = controllersByZone[zoneHref] ?? []
+        let sensors = allWallControls.filter { kp in
+            guard kp.isOccupancySensor else { return false }
+            let occHits = kp.occupiedPresetHref.flatMap { assignmentsByPreset[$0] }?.contains { $0.zoneHref == zoneHref } ?? false
+            let unoccHits = kp.unoccupiedPresetHref.flatMap { assignmentsByPreset[$0] }?.contains { $0.zoneHref == zoneHref } ?? false
+            return occHits || unoccHits
+        }
+
+        var wirelessPairs: [(String, String)] = []
+        var seenWireless: Set<String> = []
+        for ref in buttonRefs {
+            if seenWireless.insert(ref.keypad.href).inserted {
+                wirelessPairs.append((ref.keypad.href, zoneHref))
+            }
+        }
+        for s in sensors {
+            if seenWireless.insert(s.href).inserted {
+                wirelessPairs.append((s.href, zoneHref))
+            }
+        }
+
+        var wirelessParts: [String] = []
+        if !buttonRefs.isEmpty {
+            let uniqueKeypads = Set(buttonRefs.map(\.keypad.href)).count
+            let sample = buttonRefs.prefix(3).map { "\(roomName(for: $0.keypad)) · \($0.button.displayLabel)" }.joined(separator: ", ")
+            let more = buttonRefs.count > 3 ? " +\(buttonRefs.count - 3) more" : ""
+            wirelessParts.append("\(buttonRefs.count) button\(buttonRefs.count == 1 ? "" : "s") across \(uniqueKeypads) keypad\(uniqueKeypads == 1 ? "" : "s") (\(sample)\(more))")
+        }
+        if !sensors.isEmpty {
+            let sNames = sensors.map { "\(roomName(for: $0)) Motion Sensor" }.joined(separator: ", ")
+            wirelessParts.append("Triggered by \(sNames)")
+        }
+        let wirelessLine = wirelessParts.isEmpty ? "Not assigned to any keypad scene buttons" : wirelessParts.joined(separator: " · ")
+
+        var hiZones: Set<String> = [zoneHref]
+        for sib in siblingZoneHrefs { hiZones.insert(sib) }
+        let hiKeypads: Set<String> = Set(hardwiredPairs.map(\.0)).union(wirelessPairs.map(\.0))
+
+        return HoverXRaySummary(
+            entityKey: zoneHref,
+            title: "\(zone.name) · \(levelText)",
+            subtitle: room,
+            roleBadge: roleBadge,
+            roleColorName: "amber",
+            electricityLine: electricityLine,
+            linkLine: linkLine,
+            wirelessLine: wirelessLine,
+            hardwiredPairs: hardwiredPairs,
+            wirelessPairs: wirelessPairs,
+            linkedZoneHrefs: linkedGroup?.zoneHrefs ?? [],
+            linkedKeypadHrefs: [],
+            buttonPeerKeypadHrefs: [],
+            highlightedZones: hiZones,
+            highlightedKeypads: hiKeypads
+        )
+    }
+
+    /// Instant (<1ms) physical + logical connection summary for hovering a keypad, dimmer, or motion sensor.
+    func hoverSummary(forKeypad deviceHref: String) -> HoverXRaySummary? {
+        guard let kp = keypadByHref[deviceHref] else { return nil }
+        let room = roomName(for: kp)
+        let title = displayName(for: kp)
+
+        let isSensor = kp.isOccupancySensor
+        let isHybrid = kp.isPrimaryKeypad && !kp.localZoneHrefs.isEmpty
+        let isDimmerOnly = !kp.isPrimaryKeypad && !isSensor
+
+        let roleBadge: String
+        let roleColor: String
+        if isSensor {
+            roleBadge = isOccupied(kp) ? "Motion Sensor · Occupied" : "Motion Sensor"
+            roleColor = "teal"
+        } else if isDimmerOnly {
+            roleBadge = "Hardwired Dimmer"
+            roleColor = "green"
+        } else if isHybrid {
+            roleBadge = "Hybrid Keypad"
+            roleColor = "cyan"
+        } else {
+            roleBadge = "Wireless Keypad"
+            roleColor = "cyan"
+        }
+
+        // 1. Physical electrical load
+        let hardwiredPairs: [(String, String, Bool)] = kp.localZoneHrefs.map { (kp.href, $0, true) }
+        let electricityLine: String
+        if !kp.localZoneHrefs.isEmpty {
+            let zDesc = kp.localZoneHrefs.compactMap { zh -> String? in
+                guard let z = zoneByHref[zh] else { return nil }
+                let lv = zoneLevels[zh] ?? 0
+                return "\(z.name) (\(z.isSwitched ? (lv > 0 ? "On" : "Off") : "\(lv)%"))"
+            }.joined(separator: ", ")
+            electricityLine = "Directly powers \(zDesc) via wall wiring"
+        } else if isSensor {
+            let bat = sensorBattery[kp.href]
+            electricityLine = "Wireless ceiling/wall occupancy sensor" + (bat.map { " · Battery: \($0)" } ?? "")
+        } else {
+            electricityLine = "No local load wired — sends wireless scene commands to RA3"
+        }
+
+        // 2. Linked Keypads, Linked Buttons, or Linked Local Load
+        var linkParts: [String] = []
+        let mGroup = mirrorGroup(for: kp.href)
+        let linkedKeypadHrefs = mGroup?.keypadHrefs ?? []
+        if let mg = mGroup {
+            let peers = mg.keypadHrefs.filter { $0 != kp.href }.compactMap { keypadByHref[$0] }
+                .map { "\(roomName(for: $0)) · \(displayName(for: $0))" }
+            if !peers.isEmpty {
+                linkParts.append("Linked Keypad twin with \(peers.joined(separator: ", "))")
+            }
+        }
+
+        var buttonPeerSet: Set<String> = []
+        var linkedButtonCount = 0
+        for btn in kp.buttons {
+            for slot in [PresetSlot.primary, PresetSlot.secondary] {
+                if let ptr = pointer(for: btn.href, slot: slot) {
+                    let peers = userStore.pointers.filter { $0.behaviorId == ptr.behaviorId && $0.buttonHref != btn.href }
+                    if !peers.isEmpty {
+                        linkedButtonCount += 1
+                        for p in peers {
+                            if let otherBtn = buttonByHref[p.buttonHref], otherBtn.deviceHref != kp.href {
+                                buttonPeerSet.insert(otherBtn.deviceHref)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if linkedButtonCount > 0 {
+            linkParts.append("\(linkedButtonCount) linked button\(linkedButtonCount == 1 ? "" : "s") synced with \(buttonPeerSet.count) other keypad\(buttonPeerSet.count == 1 ? "" : "s")")
+        }
+
+        var linkedZoneHrefs: [String] = []
+        for lz in kp.localZoneHrefs {
+            if let lgrp = linkedLightGroup(for: lz) {
+                linkedZoneHrefs.append(contentsOf: lgrp.zoneHrefs)
+                let sibs = lgrp.zoneHrefs.filter { $0 != lz }.compactMap { zoneByHref[$0]?.name }.joined(separator: ", ")
+                if !sibs.isEmpty {
+                    linkParts.append("Local load is linked with \(sibs) (\"\(lgrp.name)\")")
+                }
+            }
+        }
+        let linkLine = linkParts.isEmpty ? nil : linkParts.joined(separator: " · ")
+
+        // 3. Wireless controls / scenes
+        var wirelessPairs: [(String, String)] = []
+        var controlledZones: Set<String> = []
+        let wirelessLine: String?
+
+        if isSensor {
+            let occList = kp.occupiedPresetHref.flatMap { assignmentsByPreset[$0] } ?? []
+            let unoccList = kp.unoccupiedPresetHref.flatMap { assignmentsByPreset[$0] } ?? []
+            for a in occList + unoccList {
+                if controlledZones.insert(a.zoneHref).inserted {
+                    wirelessPairs.append((kp.href, a.zoneHref))
+                }
+            }
+            let zNames = controlledZones.compactMap { zoneByHref[$0]?.name }.sorted().prefix(3).joined(separator: ", ")
+            wirelessLine = controlledZones.isEmpty
+                ? "No lights assigned to motion presets"
+                : "Controls \(controlledZones.count) light\(controlledZones.count == 1 ? "" : "s") (\(zNames))"
+        } else if kp.isPrimaryKeypad {
+            for btn in kp.buttons {
+                for pHref in [btn.primaryPresetHref, btn.secondaryPresetHref].compactMap({ $0 }) {
+                    for a in assignmentsByPreset[pHref] ?? [] {
+                        if controlledZones.insert(a.zoneHref).inserted {
+                            wirelessPairs.append((kp.href, a.zoneHref))
+                        }
+                    }
+                }
+            }
+            let btnLabels = kp.programmedButtons.prefix(4).map(\.displayLabel).joined(separator: ", ")
+            if controlledZones.isEmpty {
+                wirelessLine = "No lights programmed on buttons yet"
+            } else {
+                wirelessLine = "Controls \(controlledZones.count) light\(controlledZones.count == 1 ? "" : "s") across \(kp.programmedButtons.count) button\(kp.programmedButtons.count == 1 ? "" : "s") (\(btnLabels))"
+            }
+        } else {
+            // Standalone hardwired dimmer: show which keypads also wirelessly control its local load!
+            var remoteControllers: Set<String> = []
+            for lz in kp.localZoneHrefs {
+                for ref in controllersByZone[lz] ?? [] where ref.keypad.href != kp.href {
+                    if remoteControllers.insert(ref.keypad.href).inserted {
+                        wirelessPairs.append((ref.keypad.href, lz))
+                    }
+                }
+            }
+            if remoteControllers.isEmpty {
+                wirelessLine = "Controlled locally at this dimmer (not in any keypad scenes)"
+            } else {
+                let kpNames = remoteControllers.compactMap { keypadByHref[$0] }.prefix(3).map { "\(roomName(for: $0)) · \(displayName(for: $0))" }.joined(separator: ", ")
+                wirelessLine = "Also triggered wirelessly by \(remoteControllers.count) keypad\(remoteControllers.count == 1 ? "" : "s") (\(kpNames))"
+            }
+        }
+
+        let hiZones = controlledZones.union(kp.localZoneHrefs).union(linkedZoneHrefs)
+        var hiKeypads: Set<String> = [kp.href]
+        for h in linkedKeypadHrefs { hiKeypads.insert(h) }
+        for h in buttonPeerSet { hiKeypads.insert(h) }
+        for pair in wirelessPairs { hiKeypads.insert(pair.0) }
+
+        return HoverXRaySummary(
+            entityKey: kp.href,
+            title: title,
+            subtitle: room,
+            roleBadge: roleBadge,
+            roleColorName: roleColor,
+            electricityLine: electricityLine,
+            linkLine: linkLine,
+            wirelessLine: wirelessLine,
+            hardwiredPairs: hardwiredPairs,
+            wirelessPairs: wirelessPairs,
+            linkedZoneHrefs: linkedZoneHrefs,
+            linkedKeypadHrefs: linkedKeypadHrefs,
+            buttonPeerKeypadHrefs: Array(buttonPeerSet),
+            highlightedZones: hiZones,
+            highlightedKeypads: hiKeypads
+        )
+    }
+
+    /// On-demand Gemini plain-English explanation of any light, dimmer, keypad, or sensor.
+    func explainEntityWithAI(entityKey: String, forceRefresh: Bool = false) async {
+        if !forceRefresh, aiExplanationCache[entityKey] != nil { return }
+        let apiKey = GeminiCopilotService.loadAPIKey()
+        guard !apiKey.isEmpty else {
+            aiExplanationError = "Add your Gemini API key in ✨ Assistant → Gemini Copilot first."
+            return
+        }
+
+        let summary: HoverXRaySummary?
+        var extraLines: [String] = []
+        if let z = zoneByHref[entityKey] {
+            summary = hoverSummary(forZone: entityKey)
+            if let trim = lowEndTrim(for: primaryZoneHref(for: entityKey)) {
+                extraLines.append("Low-End Trim minimum brightness: \(trim)%")
+            }
+            if let grp = linkedLightGroup(for: entityKey) {
+                let members = grp.zoneHrefs.compactMap { zh -> String? in
+                    guard let mz = zoneByHref[zh] else { return nil }
+                    let hw = allWallControls.filter { $0.localZoneHrefs.contains(zh) }.map { "\(roomName(for: $0)) · \(displayName(for: $0))" }.joined(separator: ", ")
+                    return "\(mz.name) (hardwired dimmer: \(hw.isEmpty ? "remote/unknown" : hw))"
+                }
+                extraLines.append("Linked Light group '\(grp.name)' members: \(members.joined(separator: "; "))")
+            }
+            let refs = controllersByZone[entityKey] ?? []
+            if !refs.isEmpty {
+                let details = refs.prefix(8).map { "\($0.keypad.areaName) · \(displayName(for: $0.keypad)) [\($0.button.displayLabel) -> \($0.assignment.summaryValue)]" }
+                extraLines.append("Controlling buttons: \(details.joined(separator: "; "))")
+            }
+            _ = z
+        } else if let kp = keypadByHref[entityKey] {
+            summary = hoverSummary(forKeypad: entityKey)
+            let btnDetails = kp.programmedButtons.map { btn -> String in
+                let pHref = btn.primaryPresetHref
+                let count = pHref.flatMap { assignmentsByPreset[$0]?.count } ?? 0
+                return "\(btn.displayLabel) (\(count) lights)"
+            }
+            if !btnDetails.isEmpty {
+                extraLines.append("Keypad buttons: \(btnDetails.joined(separator: ", "))")
+            }
+            if kp.isOccupancySensor {
+                let occ = kp.occupiedPresetHref.flatMap { assignmentsByPreset[$0] }?.count ?? 0
+                let unocc = kp.unoccupiedPresetHref.flatMap { assignmentsByPreset[$0] }?.count ?? 0
+                extraLines.append("Occupancy presets: Occupied (\(occ) lights), Unoccupied (\(unocc) lights)")
+            }
+        } else {
+            summary = nil
+        }
+
+        guard let summary else { return }
+
+        var context = """
+        Device: \(summary.title)
+        Room: \(summary.subtitle)
+        Role: \(summary.roleBadge)
+        Electricity: \(summary.electricityLine ?? "N/A")
+        Links: \(summary.linkLine ?? "None")
+        Wireless: \(summary.wirelessLine ?? "None")
+        """
+        if !extraLines.isEmpty {
+            context += "\nDetails:\n" + extraLines.joined(separator: "\n")
+        }
+
+        aiExplainingKey = entityKey
+        aiExplanationError = nil
+        do {
+            let text = try await GeminiCopilotService.explainEntity(contextSummary: context, apiKey: apiKey)
+            aiExplanationCache[entityKey] = text
+        } catch {
+            aiExplanationError = error.localizedDescription
+        }
+        aiExplainingKey = nil
     }
 }

@@ -173,7 +173,6 @@ private struct ZoneInspectorView: View {
         let level = appState.zoneLevels[primaryHref] ?? 0
         let controllers = appState.combinedControllers(for: zone.href)
         let zFixtures = appState.combinedFixtures(for: zone.href)
-        let inferredKind = FixtureVisualKind.infer(from: zone.name, isSwitched: zone.isSwitched)
         let hardwiredControls = appState.combinedHardwiredControls(for: zone.href)
         let media = appState.media(for: primaryHref)
         let titleForMedia = appState.lightFullDisplayName(for: zone)
@@ -245,25 +244,42 @@ private struct ZoneInspectorView: View {
 
                         MediaPopoverButton(entityKey: primaryHref, entityTitle: titleForMedia)
 
-                        Menu {
-                            ForEach(FixtureVisualKind.allCases) { kind in
-                                Button {
-                                    appState.viewMode = .floorPlan
-                                    appState.linearDrawStart = nil
-                                    appState.placementTarget = .fixture(zoneHref: primaryHref, kind: kind)
-                                } label: {
-                                    Label(kind.rawValue, systemImage: kind.symbol)
+                        if let grp = group {
+                            Menu {
+                                ForEach(grp.zoneHrefs, id: \.self) { mHref in
+                                    if let mz = appState.zoneByHref[mHref] {
+                                        let count = appState.fixtures(for: mHref).count
+                                        Button {
+                                            appState.viewMode = .floorPlan
+                                            appState.linearDrawStart = nil
+                                            appState.placementTarget = .fixture(zoneHref: mHref, kind: .downlight)
+                                        } label: {
+                                            Label(
+                                                count == 0 ? "Place \(mz.name)" : "Add Dot for \(mz.name) (\(count))",
+                                                systemImage: "mappin.and.ellipse"
+                                            )
+                                        }
+                                    }
                                 }
+                            } label: {
+                                Label(zFixtures.isEmpty ? "Place" : "+", systemImage: "mappin.and.ellipse")
+                                    .font(.caption)
                             }
-                        } label: {
-                            Label(zFixtures.isEmpty ? "Place" : "+", systemImage: "mappin.and.ellipse")
-                                .font(.caption)
-                        } primaryAction: {
-                            appState.viewMode = .floorPlan
-                            appState.linearDrawStart = nil
-                            appState.placementTarget = .fixture(zoneHref: primaryHref, kind: inferredKind)
+                            .controlSize(.small)
+                            .help("Place each linked light at its physical spot on the floor plan")
+                        } else {
+                            Button {
+                                appState.viewMode = .floorPlan
+                                appState.linearDrawStart = nil
+                                appState.placementTarget = .fixture(zoneHref: primaryHref, kind: .downlight)
+                            } label: {
+                                Label(zFixtures.isEmpty ? "Place" : "+ Dot", systemImage: "mappin.and.ellipse")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("Click the floor plan to drop a light dot")
                         }
-                        .controlSize(.small)
                     }
                 }
 
@@ -427,55 +443,115 @@ private struct ZoneInspectorView: View {
                 // Linked Lights Card (automatic mismatch detection + quiet Combines line + Unlink!)
                 linkedLightSection
 
-                // Compact preview chip ONLY if the user has already attached a photo/illustration/note
+                // Compact Photo Card (photos live here in Inspector — never cluttering the floor plan!)
                 if media.hasAnyImage || !media.locationNote.isEmpty {
-                    let previewImg = appState.mediaStore.image(named: media.illustrationFilename)
-                        ?? appState.mediaStore.image(named: media.photoFilename)
-                    HStack(spacing: 8) {
+                    let previewImg = appState.mediaStore.image(named: media.photoFilename)
+                        ?? appState.mediaStore.image(named: media.illustrationFilename)
+                    VStack(alignment: .leading, spacing: 6) {
                         if let img = previewImg {
-                            Image(nsImage: img)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 44, height: 34)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            if !media.locationNote.isEmpty {
-                                Text(media.locationNote)
-                                    .font(.caption)
-                                    .lineLimit(2)
-                            } else {
-                                Text("Attached visual reference")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        if previewImg != nil {
-                            Button("View") {
+                            Button {
                                 appState.lightboxRequest = LightboxRequest(
                                     entityKey: primaryHref,
                                     title: titleForMedia,
-                                    startWithPhoto: media.illustrationFilename == nil
+                                    startWithPhoto: true
                                 )
+                            } label: {
+                                Image(nsImage: img)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 120)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1))
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .buttonStyle(.plain)
+                            .help("Click to view full photo")
+                        }
+                        if !media.locationNote.isEmpty {
+                            Text(media.locationNote)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .padding(8)
-                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
                 }
 
-                // Physical Fixtures on Floor Plan (across all linked circuits!)
+                // AI Plain-English Setup Explainer
+                EntityAIExplainerCard(entityKey: primaryHref)
+
+                // Physical Light Dots on Floor Plan (supports placing each linked circuit separately!)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Fixtures on Plan (\(zFixtures.count))")
+                        Text("On Floor Plan (\(zFixtures.count))")
                             .font(.headline)
                         Spacer()
                     }
-                    if zFixtures.isEmpty {
-                        Text("Click **Place** above to drop downlights, wall sconces, or draw an LED strip on your floor plan.")
+                    if let grp = group {
+                        ForEach(grp.zoneHrefs, id: \.self) { memberHref in
+                            if let mz = appState.zoneByHref[memberHref] {
+                                let mDots = appState.fixtures(for: memberHref)
+                                let hwNames = appState.allWallControls
+                                    .filter { $0.localZoneHrefs.contains(memberHref) }
+                                    .map { appState.displayName(for: $0) }
+                                    .joined(separator: ", ")
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(mDots.isEmpty ? Color.secondary.opacity(0.4) : Color.amberAccent)
+                                        .frame(width: 8, height: 8)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(mz.name)
+                                            .font(.caption.weight(.semibold))
+                                        if !hwNames.isEmpty {
+                                            Text("⚡ Wired to \(hwNames)")
+                                                .font(.caption2)
+                                                .foregroundStyle(.green)
+                                        }
+                                    }
+                                    Spacer()
+                                    if mDots.isEmpty {
+                                        Button("Place") {
+                                            appState.viewMode = .floorPlan
+                                            appState.placementTarget = .fixture(zoneHref: memberHref, kind: .downlight)
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(.amberAccent)
+                                        .controlSize(.mini)
+                                    } else {
+                                        Text("\(mDots.count) dot\(mDots.count == 1 ? "" : "s")")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                        Button {
+                                            appState.viewMode = .floorPlan
+                                            appState.placementTarget = .fixture(zoneHref: memberHref, kind: .downlight)
+                                        } label: {
+                                            Image(systemName: "plus")
+                                                .font(.caption2)
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                        .help("Add another dot for \(mz.name)")
+
+                                        if let lastFx = mDots.last {
+                                            Button(role: .destructive) {
+                                                appState.removeFixture(zoneHref: memberHref, fixtureId: lastFx.id)
+                                            } label: {
+                                                Image(systemName: "trash")
+                                                    .font(.caption2)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .foregroundStyle(.secondary)
+                                            .help("Remove last dot")
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+                            }
+                        }
+                    } else if zFixtures.isEmpty {
+                        Text("Click **Place** above to drop a subtle glowing dot where this light sits on your floor plan.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -483,38 +559,12 @@ private struct ZoneInspectorView: View {
                             let fx = item.fixture
                             let ownerHref = item.zoneHref
                             HStack(spacing: 6) {
-                                Image(systemName: fx.kind.symbol)
-                                    .foregroundStyle(.amberAccent)
-                                    .frame(width: 16)
-                                Picker("", selection: Binding(
-                                    get: { fx.kind },
-                                    set: { appState.updateFixtureKind(zoneHref: ownerHref, fixtureId: fx.id, kind: $0) }
-                                )) {
-                                    ForEach(FixtureVisualKind.allCases) { k in
-                                        Text(k.rawValue).tag(k)
-                                    }
-                                }
-                                .labelsHidden()
-                                .controlSize(.mini)
-
+                                Circle()
+                                    .fill(Color.amberAccent)
+                                    .frame(width: 8, height: 8)
+                                Text(zFixtures.count == 1 ? "Light dot placed on plan" : "Light dot #\(idx + 1)")
+                                    .font(.caption)
                                 Spacer()
-
-                                if fx.kind.isDirectional {
-                                    Button {
-                                        appState.rotateFixture(zoneHref: ownerHref, fixtureId: fx.id, by: 45)
-                                    } label: {
-                                        Image(systemName: "rotate.right")
-                                            .font(.caption2)
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.mini)
-                                    .help("Rotate fixture 45°")
-                                }
-
-                                Text("#\(idx + 1)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.tertiary)
-
                                 Button(role: .destructive) {
                                     appState.removeFixture(zoneHref: ownerHref, fixtureId: fx.id)
                                 } label: {
@@ -1026,6 +1076,60 @@ private struct KeypadInspectorView: View {
                 } else if !keypad.isPhantom {
                     wallDimmerFaceplateCard
                 }
+
+                // 6. Real Photo Reference (lives cleanly inside Inspector, never covering the floor plan!)
+                let kpMedia = appState.media(for: keypad.href)
+                if kpMedia.hasAnyImage || !kpMedia.locationNote.isEmpty {
+                    let previewImg = appState.mediaStore.image(named: kpMedia.photoFilename)
+                        ?? appState.mediaStore.image(named: kpMedia.illustrationFilename)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Label("Wall Photo", systemImage: "photo")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if previewImg != nil {
+                                Button("Expand") {
+                                    appState.lightboxRequest = LightboxRequest(
+                                        entityKey: keypad.href,
+                                        title: appState.displayName(for: keypad),
+                                        startWithPhoto: true
+                                    )
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        }
+                        if let img = previewImg {
+                            Button {
+                                appState.lightboxRequest = LightboxRequest(
+                                    entityKey: keypad.href,
+                                    title: appState.displayName(for: keypad),
+                                    startWithPhoto: true
+                                )
+                            } label: {
+                                Image(nsImage: img)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 130)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if !kpMedia.locationNote.isEmpty {
+                            Text(kpMedia.locationNote)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(9)
+                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+                }
+
+                // 7. AI Plain-English Setup Explainer
+                EntityAIExplainerCard(entityKey: keypad.href)
             }
             .padding(13)
         }
@@ -2936,5 +3040,66 @@ private struct InlineEditableField: View {
         if trimmed != value {
             onCommit(trimmed)
         }
+    }
+}
+
+// MARK: - On-Demand AI Plain-English Setup Explainer Card
+
+private struct EntityAIExplainerCard: View {
+    @Environment(AppState.self) private var appState
+    let entityKey: String
+
+    var body: some View {
+        let cached = appState.aiExplanationCache[entityKey]
+        let isBusy = appState.aiExplainingKey == entityKey
+
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .font(.caption)
+                    .foregroundStyle(.purple)
+                Text("How This Is Connected")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                if isBusy {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else if cached != nil {
+                    Button {
+                        Task { await appState.explainEntityWithAI(entityKey: entityKey, forceRefresh: true) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Refresh AI explanation")
+                } else {
+                    Button("Explain with AI") {
+                        Task { await appState.explainEntityWithAI(entityKey: entityKey) }
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.purple)
+                    .controlSize(.mini)
+                }
+            }
+
+            if let text = cached {
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.primary.opacity(0.92))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let err = appState.aiExplanationError, isBusy == false {
+                Text(err)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            } else if !isBusy {
+                Text("Get a plain-English summary of this device’s hardwired dimmer, linked lights, and keypad controls.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(9)
+        .background(Color.purple.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.purple.opacity(0.24), lineWidth: 1))
     }
 }
