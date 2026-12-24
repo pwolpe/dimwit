@@ -182,8 +182,14 @@ struct FloorPlanCanvasView: View {
                                 appState.moveFixture(zoneHref: zone.href, fixtureId: fx.id, to: newPlanPt)
                             }
                         )
+                        .onHover { isOver in
+                            if isOver {
+                                hoveredZoneHref = zone.href
+                            } else if hoveredZoneHref == zone.href {
+                                hoveredZoneHref = nil
+                            }
+                        }
                         .position(screenPt)
-                        .onHover { hoveredZoneHref = $0 ? zone.href : nil }
                     }
                 }
 
@@ -234,8 +240,14 @@ struct FloorPlanCanvasView: View {
                                 appState.moveKeypadPin(keypad.href, to: newPlanPt)
                             }
                         )
+                        .onHover { isOver in
+                            if isOver {
+                                hoveredKeypadHref = keypad.href
+                            } else if hoveredKeypadHref == keypad.href {
+                                hoveredKeypadHref = nil
+                            }
+                        }
                         .position(screenPt)
-                        .onHover { hoveredKeypadHref = $0 ? keypad.href : nil }
                     }
                 }
 

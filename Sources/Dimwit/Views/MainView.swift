@@ -77,7 +77,8 @@ struct MainView: View {
                         }
                     }
                 } label: {
-                    Label(appState.canResumePhotoMapper ? "Resume Photos" : "Map Photos", systemImage: "photo.stack")
+                    Label(appState.canResumePhotoMapper ? "Resume Photos" : "Photos", systemImage: "photo.stack")
+                        .labelStyle(.titleAndIcon)
                 } primaryAction: {
                     if appState.canResumePhotoMapper {
                         appState.resumePhotoMapper()
@@ -91,8 +92,9 @@ struct MainView: View {
                     appState.showAssistantSheet = true
                 } label: {
                     Label("Assistant", systemImage: "sparkles")
+                        .labelStyle(.titleAndIcon)
                 }
-                .help("Smart Apartment Audit & Gemini Lighting Copilot (Cmd+K)")
+                .help("Smart Audit & Gemini Lighting Copilot (Cmd+K)")
                 .keyboardShortcut("k", modifiers: .command)
 
                 if let locate = appState.locateSession {
@@ -103,6 +105,7 @@ struct MainView: View {
                             locate.activeDeviceHref != nil ? "Stop Flashing" : "Stop Locate",
                             systemImage: "stop.circle.fill"
                         )
+                        .labelStyle(.titleAndIcon)
                         .foregroundStyle(locate.activeDeviceHref != nil ? Color.cyan : Color.amberAccent)
                     }
                     .help("Stop locating and restore original light levels (Esc)")
@@ -113,6 +116,7 @@ struct MainView: View {
                         appState.showDriftSheet = true
                     } label: {
                         Label("\(appState.totalDriftCount) Out of Sync", systemImage: "exclamationmark.triangle.fill")
+                            .labelStyle(.titleAndIcon)
                             .foregroundStyle(.orange)
                     }
                     .help("Resolve buttons or linked keypads changed outside Dimwit")
@@ -145,6 +149,7 @@ struct MainView: View {
                             .controlSize(.small)
                     } else {
                         Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+                            .labelStyle(.titleAndIcon)
                     }
                 }
                 .help("Re-sync live state and check for external edits (Cmd+R)")

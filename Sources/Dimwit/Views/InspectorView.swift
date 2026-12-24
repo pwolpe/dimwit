@@ -145,13 +145,13 @@ private struct MediaPopoverButton: View {
         Button {
             showPopover.toggle()
         } label: {
-            Image(systemName: hasContent ? "photo.fill" : "camera")
+            Label("Photo", systemImage: hasContent ? "photo.fill" : "camera")
                 .font(.caption)
-                .foregroundStyle(hasContent ? Color.cyan : Color.secondary)
+                .foregroundStyle(hasContent ? Color.cyan : Color.primary)
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
-        .help(hasContent ? "View or edit photo, illustration & location note" : "Add photo, illustration or location note")
+        .help(hasContent ? "View or edit photo & location note" : "Add photo or location note")
         .popover(isPresented: $showPopover, arrowEdge: .bottom) {
             EntityMediaCard(entityKey: entityKey, entityTitle: entityTitle)
                 .padding(12)
@@ -227,60 +227,86 @@ private struct ZoneInspectorView: View {
                                 .lineLimit(1)
                         }
                     }
-                    Spacer(minLength: 4)
-                    HStack(spacing: 4) {
-                        let isPulsingThis = appState.isLocatingZone(primaryHref)
-                        Button {
-                            appState.toggleLocateZone(primaryHref)
-                        } label: {
-                            Image(systemName: isPulsingThis ? "stop.circle.fill" : "rays")
-                                .font(.caption)
-                                .foregroundStyle(isPulsingThis ? Color.amberAccent : Color.primary)
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(isPulsingThis ? .amberAccent : .secondary)
-                        .controlSize(.small)
-                        .help(isPulsingThis ? "Stop pulsing & restore light" : "Gently pulse this light to locate it in your apartment")
+                    Spacer(minLength: 0)
+                }
 
-                        MediaPopoverButton(entityKey: primaryHref, entityTitle: titleForMedia)
+                // Compact labeled quick-actions row
+                HStack(spacing: 6) {
+                    let isPulsingThis = appState.isLocatingZone(primaryHref)
+                    Button {
+                        appState.toggleLocateZone(primaryHref)
+                    } label: {
+                        Label(isPulsingThis ? "Stop" : "Pulse", systemImage: isPulsingThis ? "stop.circle.fill" : "rays")
+                            .font(.caption)
+                            .foregroundStyle(isPulsingThis ? Color.amberAccent : Color.primary)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(isPulsingThis ? .amberAccent : .secondary)
+                    .controlSize(.small)
+                    .help(isPulsingThis ? "Stop pulsing & restore light" : "Gently pulse this light to locate it in your home")
 
-                        if let grp = group {
-                            Menu {
-                                ForEach(grp.zoneHrefs, id: \.self) { mHref in
-                                    if let mz = appState.zoneByHref[mHref] {
-                                        let count = appState.fixtures(for: mHref).count
-                                        Button {
-                                            appState.viewMode = .floorPlan
-                                            appState.linearDrawStart = nil
-                                            appState.placementTarget = .fixture(zoneHref: mHref, kind: .downlight)
-                                        } label: {
-                                            Label(
-                                                count == 0 ? "Place \(mz.name)" : "Add Dot for \(mz.name) (\(count))",
-                                                systemImage: "mappin.and.ellipse"
-                                            )
-                                        }
+                    MediaPopoverButton(entityKey: primaryHref, entityTitle: titleForMedia)
+
+                    if let grp = group {
+                        Menu {
+                            ForEach(grp.zoneHrefs, id: \.self) { mHref in
+                                if let mz = appState.zoneByHref[mHref] {
+                                    let count = appState.fixtures(for: mHref).count
+                                    Button {
+                                        appState.viewMode = .floorPlan
+                                        appState.linearDrawStart = nil
+                                        appState.placementTarget = .fixture(zoneHref: mHref, kind: .downlight)
+                                    } label: {
+                                        Label(
+                                            count == 0 ? "Place \(mz.name)" : "Add Dot for \(mz.name) (\(count))",
+                                            systemImage: "mappin.and.ellipse"
+                                        )
                                     }
                                 }
-                            } label: {
-                                Label(zFixtures.isEmpty ? "Place" : "+", systemImage: "mappin.and.ellipse")
-                                    .font(.caption)
                             }
-                            .controlSize(.small)
-                            .help("Place each linked light at its physical spot on the floor plan")
-                        } else {
+                            if !zFixtures.isEmpty {
+                                Divider()
+                                Button {
+                                    appState.viewMode = .floorPlan
+                                    appState.isEditingFloorPlanLayout = true
+                                } label: {
+                                    Label("Unlock Plan to Drag Dots", systemImage: "lock.open")
+                                }
+                            }
+                        } label: {
+                            Label(zFixtures.isEmpty ? "Place" : "Move / +", systemImage: "mappin.and.ellipse")
+                                .font(.caption)
+                        }
+                        .controlSize(.small)
+                        .help("Place or move each linked light on the floor plan")
+                    } else {
+                        Button {
+                            appState.viewMode = .floorPlan
+                            appState.linearDrawStart = nil
+                            appState.placementTarget = .fixture(zoneHref: primaryHref, kind: .downlight)
+                        } label: {
+                            Label(zFixtures.isEmpty ? "Place" : "+ Dot", systemImage: "mappin.and.ellipse")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Click the floor plan to drop a light dot")
+
+                        if !zFixtures.isEmpty {
                             Button {
                                 appState.viewMode = .floorPlan
-                                appState.linearDrawStart = nil
-                                appState.placementTarget = .fixture(zoneHref: primaryHref, kind: .downlight)
+                                appState.isEditingFloorPlanLayout = true
                             } label: {
-                                Label(zFixtures.isEmpty ? "Place" : "+ Dot", systemImage: "mappin.and.ellipse")
+                                Label("Move", systemImage: "lock.open")
                                     .font(.caption)
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                            .help("Click the floor plan to drop a light dot")
+                            .help("Unlock the floor plan so you can drag this light dot")
                         }
                     }
+
+                    Spacer(minLength: 0)
                 }
 
                 // Live Control Card (front & center!)
@@ -918,41 +944,73 @@ private struct KeypadInspectorView: View {
                         }
                     }
 
-                    Spacer(minLength: 4)
+                    // Compact labeled quick-actions row (crystal clear without guessing icons!)
+                }
 
-                    HStack(spacing: 4) {
-                        if appState.canIdentifyDevice(keypad) {
-                            let isFlashing = appState.isLocatingDevice(keypad.href)
-                            Button {
-                                appState.toggleLocateDevice(keypad)
-                            } label: {
-                                Image(systemName: isFlashing ? "stop.circle.fill" : "dot.radiowaves.left.and.right")
-                                    .font(.caption)
-                                    .foregroundStyle(isFlashing ? Color.cyan : Color.primary)
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(isFlashing ? .cyan : .secondary)
-                            .controlSize(.small)
-                            .help(isFlashing ? "Stop flashing wall keypad LEDs" : "Flash physical keypad LEDs on your wall to locate it")
-                        }
-
-                        MediaPopoverButton(entityKey: keypad.href, entityTitle: appState.displayName(for: keypad))
-
+                HStack(spacing: 6) {
+                    if appState.canIdentifyDevice(keypad) {
+                        let isFlashing = appState.isLocatingDevice(keypad.href)
                         Button {
-                            if isPlaced {
-                                appState.removeKeypadPin(keypad.href)
-                            } else {
+                            appState.toggleLocateDevice(keypad)
+                        } label: {
+                            Label(isFlashing ? "Stop LED" : "Flash LED", systemImage: isFlashing ? "stop.circle.fill" : "dot.radiowaves.left.and.right")
+                                .font(.caption)
+                                .foregroundStyle(isFlashing ? Color.cyan : Color.primary)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(isFlashing ? .cyan : .secondary)
+                        .controlSize(.small)
+                        .help(isFlashing ? "Stop flashing wall LEDs" : "Flash this physical switch or keypad’s wall LEDs to locate it")
+                    }
+
+                    MediaPopoverButton(entityKey: keypad.href, entityTitle: appState.displayName(for: keypad))
+
+                    if isPlaced {
+                        Menu {
+                            Button {
                                 appState.viewMode = .floorPlan
                                 appState.placementTarget = .keypad(keypad.href)
+                            } label: {
+                                Label("Click New Spot to Move", systemImage: "mappin.and.ellipse")
+                            }
+
+                            Button {
+                                appState.viewMode = .floorPlan
+                                appState.isEditingFloorPlanLayout = true
+                            } label: {
+                                Label("Unlock Plan to Drag Pins", systemImage: "lock.open")
+                            }
+
+                            Divider()
+
+                            Button(role: .destructive) {
+                                appState.removeKeypadPin(keypad.href)
+                            } label: {
+                                Label("Remove from Plan", systemImage: "mappin.slash")
                             }
                         } label: {
-                            Image(systemName: isPlaced ? "mappin.slash" : "mappin.and.ellipse")
+                            Label("Move Pin", systemImage: "mappin.and.ellipse")
+                                .font(.caption)
+                        } primaryAction: {
+                            appState.viewMode = .floorPlan
+                            appState.placementTarget = .keypad(keypad.href)
+                        }
+                        .controlSize(.small)
+                        .help("Click to move this pin on the floor plan, or open menu to unlock dragging / remove")
+                    } else {
+                        Button {
+                            appState.viewMode = .floorPlan
+                            appState.placementTarget = .keypad(keypad.href)
+                        } label: {
+                            Label("Place on Plan", systemImage: "mappin.and.ellipse")
                                 .font(.caption)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
-                        .help(isPlaced ? "Remove pin from floor plan" : "Place on floor plan")
+                        .help("Click the floor plan to place this switch or keypad")
                     }
+
+                    Spacer(minLength: 0)
                 }
 
                 // 2. Multi-Gang Wallbox Strip (if this control shares a wallbox)
