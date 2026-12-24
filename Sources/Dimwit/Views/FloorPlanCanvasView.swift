@@ -229,6 +229,7 @@ struct FloorPlanCanvasView: View {
                             highlightTarget: highlightLabel,
                             isHovered: hoveredZoneHref == zone.href,
                             isDraggable: isLayoutUnlocked,
+                            isZoomedIn: zoom >= 1.45,
                             showAlwaysLabel: isInFocusedRoom && zoom >= 1.45,
                             onSelect: {
                                 if let src = appState.lightLinkPickSourceHref, isLightLinkCandidate {
@@ -325,6 +326,7 @@ struct FloorPlanCanvasView: View {
                         displayTitle: titleLabel,
                         isOccupiedSensor: keypad.isOccupancySensor && appState.isOccupied(keypad),
                         isHiddenBank: isHiddenBank,
+                        isZoomedIn: zoom >= 1.45,
                         showAlwaysLabel: isWbInFocusedRoom && zoom >= 1.45 && !isHiddenBank,
                         isSelected: isGangSelected,
                         isHighlighted: isGangHighlighted,
@@ -1099,11 +1101,11 @@ struct FloorPlanCanvasView: View {
             // Living blueprint glow: softly illuminate rooms based on real-time RA3 brightness & occupancy!
             let live = appState.roomLiveBrightness(forFloorPlanRoom: room.id)
             if live.anyOn {
-                let glowAlpha = 0.06 + live.brightness * 0.22
+                let glowAlpha = 0.04 + live.brightness * 0.14
                 ctx.fill(path, with: .color(Color.amberAccent.opacity(glowAlpha)))
             }
             if live.isOccupied {
-                ctx.fill(path, with: .color(Color.green.opacity(0.08)))
+                ctx.fill(path, with: .color(Color.green.opacity(0.05)))
             }
 
             let focusedFPIds = appState.focusedFloorPlanRoomIds()
@@ -1193,6 +1195,11 @@ struct FloorPlanCanvasView: View {
         for room in appState.apartment.rooms {
             guard room.category != "core" || !room.name.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
             let pt = t.toScreen(room.labelPoint)
+            let polyPts = room.cgPolygon.map { t.toScreen($0) }
+            let minX = polyPts.map(\.x).min() ?? (pt.x - 40)
+            let maxX = polyPts.map(\.x).max() ?? (pt.x + 40)
+            let roomW = max(36, (maxX - minX) - 10)
+
             let linked = appState.linkedRooms(forFloorPlanRoom: room.id)
             let live = appState.roomLiveBrightness(forFloorPlanRoom: room.id)
             let title: String = {
@@ -1204,22 +1211,44 @@ struct FloorPlanCanvasView: View {
                 }
                 return appState.displayName(forFloorPlanRoom: room)
             }()
-            let fontSize = max(8.0, min(12.0, t.scale * 0.68))
-            let labelOpacity: Double = room.category == "core" ? 0.22 : (live.anyOn ? 0.72 : 0.36)
-            let resolved = ctx.resolve(
-                Text(title)
-                    .font(.system(size: fontSize, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(labelOpacity))
-            )
-            ctx.draw(resolved, at: pt, anchor: .center)
+
+            let baseSize = max(7.5, min(11.5, t.scale * 0.64))
+            let fontSize = roomW < 82 ? min(baseSize, 8.2) : baseSize
+            let labelOpacity: Double = room.category == "core" ? 0.22 : (live.anyOn ? 0.68 : 0.34)
+
+            // Word-wrap long room names cleanly inside narrow rooms (e.g. bathrooms & closets)
+            let maxCharsPerLine = max(8, Int((roomW / max(4.5, fontSize * 0.62)).rounded(.down)))
+            let words = title.split(separator: " ").map(String.init)
+            var lines: [String] = []
+            for word in words {
+                if let last = lines.last, last.count + 1 + word.count <= maxCharsPerLine {
+                    lines[lines.count - 1] = "\(last) \(word)"
+                } else {
+                    lines.append(word)
+                }
+            }
+            if lines.isEmpty { lines = [title] }
+
+            let lineHeight = fontSize * 1.22
+            let totalH = CGFloat(lines.count) * lineHeight
+            let startY = pt.y - totalH / 2 + lineHeight / 2
+
+            for (idx, line) in lines.enumerated() {
+                let resolved = ctx.resolve(
+                    Text(line)
+                        .font(.system(size: fontSize, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(labelOpacity))
+                )
+                ctx.draw(resolved, at: CGPoint(x: pt.x, y: startY + CGFloat(idx) * lineHeight), anchor: .center)
+            }
 
             if live.anyOn && t.scale > 8 {
                 let sub = ctx.resolve(
                     Text("\(live.avgPercent)%")
-                        .font(.system(size: max(7.5, fontSize - 1.5), weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.amberAccent.opacity(0.88))
+                        .font(.system(size: max(7.0, fontSize - 1.2), weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.amberAccent.opacity(0.82))
                 )
-                ctx.draw(sub, at: CGPoint(x: pt.x, y: pt.y + fontSize + 2), anchor: .center)
+                ctx.draw(sub, at: CGPoint(x: pt.x, y: startY + CGFloat(lines.count) * lineHeight + 1), anchor: .center)
             }
         }
     }
@@ -1725,6 +1754,7 @@ private struct FixturePinView: View {
     let highlightTarget: String?
     let isHovered: Bool
     let isDraggable: Bool
+    var isZoomedIn: Bool = false
     var showAlwaysLabel: Bool = false
     let onSelect: () -> Void
     let onDoubleTap: () -> Void
@@ -1740,10 +1770,17 @@ private struct FixturePinView: View {
         let isActive = isSelected || isHovered || isHighlighted || isLinkCandidate || (isPaintingMode && isIncludedInPaint)
         let glowColor: Color = (isPaintingMode && isIncludedInPaint) ? paintAccent : .amberAccent
         let dimmedForPaint = isPaintingMode && !isIncludedInPaint
-        let dotSize: CGFloat = isSelected ? 16 : (isActive ? 14 : 11)
+        let dotSize: CGFloat = {
+            if isSelected { return 15 }
+            if isActive { return 13 }
+            if isZoomedIn { return isOn ? 11 : 9 }
+            return isOn ? 7.5 : 6.5
+        }()
         let baseFill: Color = isOn ? glowColor : Color(red: 0.20, green: 0.23, blue: 0.29)
-        let borderCol: Color = isSelected ? .white : (isHighlighted ? glowColor : (isDraggable ? Color.amberAccent.opacity(0.65) : Color.white.opacity(0.36)))
-        let bw: CGFloat = isSelected ? 2.2 : (isHighlighted ? 1.8 : 1.0)
+        let borderCol: Color = isSelected ? .white : (isHighlighted ? glowColor : (isDraggable ? Color.amberAccent.opacity(0.65) : Color.white.opacity(isOn ? 0.45 : 0.28)))
+        let bw: CGFloat = isSelected ? 2.0 : (isHighlighted ? 1.6 : 0.9)
+        let haloDia: CGFloat = (isZoomedIn || isActive) ? 34 : 17
+        let haloPeakOpacity: Double = (isZoomedIn || isActive) ? (0.30 * intensity + 0.08) : (0.20 * intensity + 0.05)
 
         ZStack {
             if isLinkCandidate {
@@ -1754,21 +1791,21 @@ private struct FixturePinView: View {
                     .allowsHitTesting(false)
             }
 
-            // Soft warm radial glow proportional to live brightness
+            // Crisp, restrained warm glow (tiny glint when zoomed out, richer halo when zoomed in or active!)
             if isOn {
                 Circle()
                     .fill(
                         RadialGradient(
                             colors: [
-                                glowColor.opacity(0.42 * intensity + 0.12),
+                                glowColor.opacity(haloPeakOpacity),
                                 glowColor.opacity(0.0)
                             ],
                             center: .center,
-                            startRadius: 2,
-                            endRadius: 18 + CGFloat(intensity) * 14
+                            startRadius: 1,
+                            endRadius: haloDia / 2
                         )
                     )
-                    .frame(width: 56, height: 56)
+                    .frame(width: haloDia, height: haloDia)
                     .allowsHitTesting(false)
             }
 
@@ -1779,15 +1816,15 @@ private struct FixturePinView: View {
                             .fill(baseFill)
                             .frame(width: dotSize, height: dotSize)
                             .overlay(Circle().stroke(borderCol, lineWidth: bw))
-                            .shadow(color: isOn ? glowColor.opacity(0.55) : .clear, radius: isActive ? 5 : 2)
+                            .shadow(color: isOn ? glowColor.opacity(isActive ? 0.50 : 0.25) : .clear, radius: isActive ? 4 : 1.5)
                         // Subtle bright filament center when lit
                         if isOn {
                             Circle()
-                                .fill(Color.white.opacity(0.55 * intensity + 0.2))
-                                .frame(width: dotSize * 0.36, height: dotSize * 0.36)
+                                .fill(Color.white.opacity(0.50 * intensity + 0.2))
+                                .frame(width: dotSize * 0.34, height: dotSize * 0.34)
                         }
                     }
-                    .opacity(dimmedForPaint ? 0.32 : 1.0)
+                    .opacity(dimmedForPaint ? 0.32 : ((isOn || isActive || isZoomedIn) ? 1.0 : 0.55))
 
                     if isLinkedLight && isActive {
                         Text("∞")
@@ -2156,6 +2193,7 @@ private struct KeypadPinView: View {
     let displayTitle: String
     var isOccupiedSensor: Bool = false
     var isHiddenBank: Bool = false
+    var isZoomedIn: Bool = false
     var showAlwaysLabel: Bool = false
     let isSelected: Bool
     let isHighlighted: Bool
@@ -2178,11 +2216,11 @@ private struct KeypadPinView: View {
     var body: some View {
         let isSensor = keypad.isOccupancySensor
         let isDimmerOnly = gangCount == 1 && keypad.isWallDimmer && !keypad.isPrimaryKeypad
-        let isActive = isSelected || isHovered || isHighlighted || isPulsing || isMirrorCandidate || sharedPeerTag != nil || isOccupiedSensor || hasDrift
+        let isActive = isSelected || isHovered || isHighlighted || isPulsing || isMirrorCandidate || sharedPeerTag != nil || hasDrift
         let baseAccent: Color = isSensor ? (isOccupiedSensor ? .green : .teal) : (isDimmerOnly ? .green : .cyan)
         let bodyFill: Color = {
             if isSelected { return baseAccent }
-            if isSensor && isOccupiedSensor { return Color.green.opacity(0.35) }
+            if isSensor && isOccupiedSensor { return Color.green.opacity(0.28) }
             if sharedPeerTag != nil { return Color.purple.opacity(0.45) }
             if isHighlighted { return baseAccent.opacity(0.32) }
             return isActive ? Color(red: 0.16, green: 0.21, blue: 0.28) : Color(red: 0.12, green: 0.15, blue: 0.20).opacity(0.85)
@@ -2192,17 +2230,17 @@ private struct KeypadPinView: View {
             if sharedPeerTag != nil { return Color.purple }
             if isHighlighted || isMirrored || isOccupiedSensor { return baseAccent }
             if isDraggable { return Color.amberAccent.opacity(0.75) }
-            return baseAccent.opacity(isActive ? 0.80 : 0.48)
+            return baseAccent.opacity(isActive ? 0.80 : 0.42)
         }()
-        let strokeW: CGFloat = (isSelected || sharedPeerTag != nil || isMirrorCandidate || isOccupiedSensor) ? 2.0 : (isActive ? 1.3 : 0.9)
+        let strokeW: CGFloat = (isSelected || sharedPeerTag != nil || isMirrorCandidate) ? 2.0 : (isActive || isOccupiedSensor ? 1.2 : 0.85)
         let barCount = min(4, max(2, keypad.programmedButtons.count))
         let barColor: Color = isSelected ? Color.black.opacity(0.75) : Color.white.opacity(isActive ? 0.80 : 0.45)
-        let shadowColor: Color = isActive ? baseAccent.opacity(0.50) : Color.clear
+        let shadowColor: Color = isActive ? baseAccent.opacity(0.45) : Color.clear
 
         ZStack {
-            if isPulsing || isOccupiedSensor {
-                let pulseRingColor: Color = isOccupiedSensor ? Color.green.opacity(0.85) : (isMirrorCandidate ? Color.cyan : Color.cyan.opacity(0.85))
-                let pulseFill: Color = isOccupiedSensor ? Color.green.opacity(0.16) : (isMirrorCandidate ? Color.cyan.opacity(0.16) : Color.clear)
+            if isPulsing {
+                let pulseRingColor: Color = isMirrorCandidate ? Color.cyan : Color.cyan.opacity(0.85)
+                let pulseFill: Color = isMirrorCandidate ? Color.cyan.opacity(0.16) : Color.clear
                 Circle()
                     .stroke(pulseRingColor, lineWidth: isMirrorCandidate ? 3 : 2.2)
                     .frame(width: isMirrorCandidate ? 44 : 36, height: isMirrorCandidate ? 44 : 36)
@@ -2213,23 +2251,23 @@ private struct KeypadPinView: View {
             VStack(spacing: 3) {
                 ZStack(alignment: .topTrailing) {
                     if isSensor {
-                        let dia: CGFloat = isActive ? 20 : 12
+                        let dia: CGFloat = isActive ? 18 : (isZoomedIn ? 14 : 10)
                         Circle()
                             .fill(bodyFill)
                             .frame(width: dia, height: dia)
                             .overlay(Circle().stroke(bodyStroke, lineWidth: strokeW))
                             .overlay(
                                 Image(systemName: "figure.walk.motion")
-                                    .font(.system(size: isActive ? 9.5 : 6.5, weight: .bold))
-                                    .foregroundStyle(isSelected ? Color.black : (isOccupiedSensor ? Color.green : Color.white.opacity(isActive ? 0.95 : 0.65)))
+                                    .font(.system(size: isActive ? 8.5 : (isZoomedIn ? 7 : 5.5), weight: .bold))
+                                    .foregroundStyle(isSelected ? Color.black : (isOccupiedSensor ? Color.green : Color.white.opacity(isActive ? 0.92 : 0.60)))
                             )
-                            .shadow(color: shadowColor, radius: isActive ? 5 : 0)
+                            .shadow(color: shadowColor, radius: isActive ? 4 : 0)
                     } else if gangCount > 1 {
                         // Sleek horizontal Multi-Gang Wallplate showing each slot side-by-side!
-                        let slotW: CGFloat = isActive ? 8 : 5.5
-                        let slotH: CGFloat = isActive ? 16 : 10
-                        let padH: CGFloat = isActive ? 4 : 3
-                        let padV: CGFloat = isActive ? 3.5 : 2.5
+                        let slotW: CGFloat = isActive ? 8 : (isZoomedIn ? 6 : 4)
+                        let slotH: CGFloat = isActive ? 16 : (isZoomedIn ? 11.5 : 7.5)
+                        let padH: CGFloat = isActive ? 4 : (isZoomedIn ? 3 : 2.2)
+                        let padV: CGFloat = isActive ? 3.5 : (isZoomedIn ? 2.5 : 1.8)
                         HStack(spacing: isActive ? 2.5 : 1.8) {
                             ForEach(displaySlots) { slot in
                                 let slotFill: Color = {
