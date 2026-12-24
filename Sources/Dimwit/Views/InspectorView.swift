@@ -179,6 +179,21 @@ private struct ZoneInspectorView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                // Quick 1-click Back to Room Focus checklist!
+                Button {
+                    appState.focusRoom(appState.roomId(for: zone))
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.caption2.bold())
+                        Text(appState.roomName(for: zone))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.cyan)
+                }
+                .buttonStyle(.plain)
+                .help("Back to \(appState.roomName(for: zone)) room checklist")
+
                 // Header (combined group name when linked, or RA3 zone name when unlinked)
                 HStack(alignment: .top, spacing: 6) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -873,6 +888,21 @@ private struct KeypadInspectorView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 11) {
+                // Quick 1-click Back to Room Focus checklist!
+                Button {
+                    appState.focusRoom(appState.roomId(for: keypad))
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.caption2.bold())
+                        Text(appState.roomName(for: keypad))
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.cyan)
+                }
+                .buttonStyle(.plain)
+                .help("Back to \(appState.roomName(for: keypad)) room checklist")
+
                 // 1. Clean Single-Row Header: Name on left, Room picker on right!
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -3117,7 +3147,7 @@ private struct TargetRowEditor: View {
     }
 }
 
-// MARK: - Room Inspector (Native RA3 Room OR Custom Room — Rename, Delete/Hide, Move Devices)
+// MARK: - Room Inspector (Stay-in-Room Workstation: Test, Pulse, Rename & Pin Without Leaving!)
 
 private struct RoomInspectorView: View {
     @Environment(AppState.self) private var appState
@@ -3128,18 +3158,20 @@ private struct RoomInspectorView: View {
 
     var body: some View {
         let roomZones = appState.displayZones.filter { appState.roomId(for: $0) == room.id }
-        let roomKeypads = appState.primaryKeypads.filter { appState.roomId(for: $0) == room.id }
+        let roomWallboxes = appState.wallboxGroups(inRoom: room.id)
         let otherRooms = appState.allRooms.filter { $0.id != room.id }
         let otherZones = appState.displayZones.filter { appState.roomId(for: $0) != room.id }
-        let otherKeypads = appState.primaryKeypads.filter { appState.roomId(for: $0) != room.id }
+        let otherKeypads = appState.allWallControls.filter { appState.roomId(for: $0) != room.id && (!$0.isPhantom || appState.showPhantomKeypads) }
+        let linkedFP = appState.linkedFloorPlanRooms(forRoom: room.id)
+        let allFP = appState.apartment.rooms.filter { $0.category != "core" }
+        let isZoomedHere = appState.focusedRoomId == room.id
+        let canZoomHere = appState.floorPlanBounds(forRoom: room.id) != nil
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(room.isNativeRA3 ? "Lutron RA3 Room" : "Custom Room")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 13) {
+                // 1. Compact Header with Room Rename + Zoom Toggle + Actions Menu
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
                         InlineEditableField(
                             value: room.name,
                             placeholder: "Room Name",
@@ -3149,39 +3181,94 @@ private struct RoomInspectorView: View {
                                 Task { await appState.renameRoom(id: room.id, to: newName) }
                             }
                         )
-                        Text(room.isNativeRA3
-                             ? "Renaming updates your RadioRA 3 processor & Lutron iOS app."
-                             : "Custom room in Dimwit. Move any lights or keypads here.")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                        HStack(spacing: 5) {
+                            let placedCount = roomZones.filter { !appState.combinedFixtures(for: $0.href).isEmpty }.count
+                            Text("\(roomZones.count) light\(roomZones.count == 1 ? "" : "s") · \(placedCount) pinned")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            if !linkedFP.isEmpty {
+                                Text("·")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                Text(linkedFP.map(\.name).joined(separator: ", "))
+                                    .font(.caption2)
+                                    .foregroundStyle(.cyan.opacity(0.85))
+                                    .lineLimit(1)
+                            }
+                        }
                     }
-                    Spacer()
-                    Button(role: .destructive) {
-                        fallbackRoomId = otherRooms.first?.id ?? ""
-                        if roomZones.isEmpty && roomKeypads.isEmpty {
-                            appState.deleteOrHideRoom(id: room.id, reassignTo: nil)
-                        } else {
-                            showDeleteSheet = true
+
+                    Spacer(minLength: 4)
+
+                    if canZoomHere {
+                        Button {
+                            appState.viewMode = .floorPlan
+                            if isZoomedHere {
+                                appState.exitRoomFocus(clearSelection: false)
+                            } else {
+                                appState.focusedRoomId = room.id
+                            }
+                        } label: {
+                            Label(
+                                isZoomedHere ? "Whole Plan" : "Zoom",
+                                systemImage: isZoomedHere ? "arrow.up.left.and.arrow.down.right" : "viewfinder"
+                            )
+                            .font(.caption2.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(isZoomedHere ? .cyan : .secondary)
+                        .controlSize(.small)
+                        .help(isZoomedHere ? "Zoom back out to the whole apartment" : "Zoom floor plan into \(room.name)")
+                    }
+
+                    Menu {
+                        Menu("Floor Plan Area") {
+                            ForEach(allFP) { fp in
+                                let isLinked = linkedFP.contains { $0.id == fp.id }
+                                Button {
+                                    appState.toggleFloorPlanLink(floorPlanRoomId: fp.id, roomId: room.id)
+                                } label: {
+                                    if isLinked {
+                                        Label(fp.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(fp.name)
+                                    }
+                                }
+                            }
+                            Divider()
+                            Button("Auto-Connect All Rooms") {
+                                appState.autoConnectFloorPlanRooms()
+                            }
+                        }
+                        Divider()
+                        Button(role: .destructive) {
+                            fallbackRoomId = otherRooms.first?.id ?? ""
+                            if roomZones.isEmpty && roomWallboxes.isEmpty {
+                                appState.deleteOrHideRoom(id: room.id, reassignTo: nil)
+                            } else {
+                                showDeleteSheet = true
+                            }
+                        } label: {
+                            Label(room.isNativeRA3 ? "Hide Room" : "Delete Room", systemImage: "trash")
                         }
                     } label: {
-                        Label(room.isNativeRA3 ? "Hide" : "Delete", systemImage: "trash")
-                            .font(.caption)
+                        Image(systemName: "ellipsis.circle")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                 }
 
-                Divider()
-
-                // Master Room Lighting Control Card (All On / All Off / Room Dimmer!)
+                // 2. Master Room Lighting Bar (All Off / All On / Dimmer)
                 let roomLive = appState.roomLiveAverage(forRoom: room.id)
                 if !roomZones.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
                             Image(systemName: roomLive.anyOn ? "lightbulb.fill" : "lightbulb")
                                 .foregroundStyle(roomLive.anyOn ? Color.amberAccent : Color.secondary)
-                            Text("Room Lights · \(roomLive.avgPercent)%")
-                                .font(.callout.bold().monospacedDigit())
+                            Text("All Room Lights · \(roomLive.avgPercent)%")
+                                .font(.caption.bold().monospacedDigit())
                             Spacer()
                             Button("All Off") {
                                 appState.setRoomLiveLevel(roomId: room.id, level: 0, immediate: true)
@@ -3206,67 +3293,15 @@ private struct RoomInspectorView: View {
                             step: 1
                         )
                         .tint(.amberAccent)
-                        .controlSize(.small)
-                    }
-                    .padding(10)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.09), lineWidth: 1))
-                }
-
-                // Connected Floor Plan Rooms (makes the blueprint glow live & clickable!)
-                let linkedFP = appState.linkedFloorPlanRooms(forRoom: room.id)
-                let allFP = appState.apartment.rooms.filter { $0.category != "core" }
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Label("Floor Plan Connection", systemImage: "map")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Menu {
-                            ForEach(allFP) { fp in
-                                let isLinked = linkedFP.contains { $0.id == fp.id }
-                                Button {
-                                    appState.toggleFloorPlanLink(floorPlanRoomId: fp.id, roomId: room.id)
-                                } label: {
-                                    if isLinked {
-                                        Label(fp.name, systemImage: "checkmark")
-                                    } else {
-                                        Text(fp.name)
-                                    }
-                                }
-                            }
-                            Divider()
-                            Button("Auto-Connect All Rooms") {
-                                appState.autoConnectFloorPlanRooms()
-                            }
-                        } label: {
-                            Text(linkedFP.isEmpty ? "Connect…" : "Edit…")
-                                .font(.caption2.weight(.medium))
-                        }
                         .controlSize(.mini)
                     }
-
-                    if linkedFP.isEmpty {
-                        Text("Connect to a floor-plan room so it glows live with this room's brightness.")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    } else {
-                        HStack(spacing: 5) {
-                            ForEach(linkedFP) { fp in
-                                Text(fp.name)
-                                    .font(.caption2.weight(.medium))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(Color.cyan.opacity(0.18), in: Capsule())
-                                    .foregroundStyle(.cyan)
-                            }
-                        }
-                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1))
                 }
-                .padding(9)
-                .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.07), lineWidth: 1))
 
+                // 3. Lights — Stay-in-Room Test, Pulse, Rename & Pin Checklist!
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text("Lights (\(roomZones.count))")
@@ -3279,8 +3314,8 @@ private struct RoomInspectorView: View {
                                 }
                             }
                         } label: {
-                            Label("Move Light Here", systemImage: "plus")
-                                .font(.caption)
+                            Label("Add Light", systemImage: "plus")
+                                .font(.caption2)
                         }
                         .controlSize(.small)
                         .disabled(otherZones.isEmpty)
@@ -3292,43 +3327,15 @@ private struct RoomInspectorView: View {
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(roomZones) { z in
-                            let lvl = appState.zoneLevels[z.href] ?? 0
-                            let isLinked = appState.linkedLightGroup(for: z.href) != nil
-                            HStack {
-                                Button {
-                                    appState.toggleZone(z.href)
-                                } label: {
-                                    Image(systemName: lvl > 0 ? "lightbulb.fill" : "lightbulb")
-                                        .foregroundStyle(lvl > 0 ? Color.amberAccent : Color.secondary)
-                                }
-                                .buttonStyle(.plain)
-
-                                if isLinked {
-                                    Image(systemName: "infinity")
-                                        .font(.caption2.bold())
-                                        .foregroundStyle(.amberAccent)
-                                }
-                                Text(appState.lightDisplayName(for: z))
-                                    .font(.callout)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text("\(lvl)%")
-                                    .font(.caption.bold().monospacedDigit())
-                                    .foregroundStyle(lvl > 0 ? Color.amberAccent : Color.secondary)
-                            }
-                            .padding(8)
-                            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                appState.selection = .zone(z.href)
-                            }
+                            RoomLightRow(zone: z)
                         }
                     }
                 }
 
+                // 4. Controls & Wallboxes — Stay-in-Room Locate, Rename & Pin!
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("Keypads & Controllers (\(roomKeypads.count))")
+                        Text("Controls & Wallboxes (\(roomWallboxes.count))")
                             .font(.headline)
                         Spacer()
                         Menu {
@@ -3338,36 +3345,20 @@ private struct RoomInspectorView: View {
                                 }
                             }
                         } label: {
-                            Label("Move Keypad Here", systemImage: "plus")
-                                .font(.caption)
+                            Label("Add Control", systemImage: "plus")
+                                .font(.caption2)
                         }
                         .controlSize(.small)
                         .disabled(otherKeypads.isEmpty)
                     }
 
-                    if roomKeypads.isEmpty {
-                        Text("No keypads assigned to this room.")
+                    if roomWallboxes.isEmpty {
+                        Text("No switches or keypads assigned to this room.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach(roomKeypads) { kp in
-                            HStack {
-                                Image(systemName: "rectangle.grid.1x2.fill")
-                                    .foregroundStyle(.cyan)
-                                Text(appState.displayName(for: kp))
-                                    .font(.callout)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text("\(kp.programmedButtons.count) btns")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(8)
-                            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                appState.selection = .keypad(kp.href)
-                            }
+                        ForEach(roomWallboxes) { wb in
+                            RoomWallboxRow(wallbox: wb)
                         }
                     }
                 }
@@ -3378,7 +3369,7 @@ private struct RoomInspectorView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("\(room.isNativeRA3 ? "Hide" : "Delete") '\(room.name)'?")
                     .font(.headline)
-                Text("This room currently contains \(roomZones.count) light(s) and \(roomKeypads.count) keypad(s). Choose which room to move them to:")
+                Text("This room currently contains \(roomZones.count) light(s) and \(roomWallboxes.count) control group(s). Choose which room to move them to:")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -3402,6 +3393,351 @@ private struct RoomInspectorView: View {
             .padding(20)
             .frame(width: 380)
         }
+    }
+}
+
+private struct RoomLightRow: View {
+    @Environment(AppState.self) private var appState
+    let zone: LutronZone
+
+    var body: some View {
+        let group = appState.linkedLightGroup(for: zone.href)
+        let primaryHref = appState.primaryZoneHref(for: zone.href)
+        let lvl = appState.zoneLevels[primaryHref] ?? 0
+        let isOn = lvl > 0
+        let isPulsing = appState.isLocatingZone(primaryHref)
+        let isPinningThis: Bool = {
+            if case .fixture(let targetHref, _) = appState.placementTarget {
+                return appState.primaryZoneHref(for: targetHref) == primaryHref
+            }
+            return false
+        }()
+        let zFixtures = appState.combinedFixtures(for: zone.href)
+        let isPlaced = !zFixtures.isEmpty
+        let localTrim = appState.lowEndTrim(for: primaryHref)
+        let canPulse = !appState.isFanOrUnsafeToPulse(zone)
+
+        let cardBorder: Color = {
+            if isPinningThis { return Color.cyan.opacity(0.85) }
+            if isPulsing { return Color.amberAccent.opacity(0.85) }
+            return Color.white.opacity(0.08)
+        }()
+        let cardBg: Color = {
+            if isPinningThis { return Color.cyan.opacity(0.10) }
+            if isPulsing { return Color.amberAccent.opacity(0.10) }
+            return Color.white.opacity(0.045)
+        }()
+
+        VStack(alignment: .leading, spacing: 7) {
+            // Top Line: Toggle Bulb + Inline Rename + Live % + Details Chevron
+            HStack(spacing: 7) {
+                Button {
+                    appState.toggleZone(primaryHref)
+                } label: {
+                    Image(systemName: isOn ? "lightbulb.fill" : "lightbulb")
+                        .font(.callout)
+                        .foregroundStyle(isOn ? Color.amberAccent : Color.secondary)
+                        .frame(width: 20)
+                }
+                .buttonStyle(.plain)
+                .help(isOn ? "Turn off live" : "Turn on live")
+
+                if let grp = group {
+                    Image(systemName: "infinity")
+                        .font(.caption2.bold())
+                        .foregroundStyle(grp.swiftColor)
+                    InlineEditableField(
+                        value: grp.name,
+                        placeholder: "Light Name",
+                        badge: nil,
+                        font: .callout.weight(.semibold),
+                        onCommit: { newName in
+                            appState.renameLinkedLightGroup(grp.id, to: newName)
+                        }
+                    )
+                } else {
+                    InlineEditableField(
+                        value: zone.name,
+                        placeholder: "Light Name",
+                        badge: nil,
+                        font: .callout.weight(.semibold),
+                        onCommit: { newName in
+                            Task { await appState.renameZone(zone.href, to: newName) }
+                        }
+                    )
+                }
+
+                Spacer(minLength: 4)
+
+                Text(zone.isSwitched ? (isOn ? "On" : "Off") : "\(lvl)%")
+                    .font(.caption.bold().monospacedDigit())
+                    .foregroundStyle(isOn ? Color.amberAccent : Color.secondary)
+                    .frame(minWidth: 32, alignment: .trailing)
+
+                Button {
+                    appState.selection = .zone(primaryHref)
+                    appState.selectedButtonHref = nil
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open full details (Low-End Trim, Links, Controlled By)")
+            }
+
+            // Bottom Line: Pulse + Pin + Inline Dimmer Slider (all without leaving the room!)
+            HStack(spacing: 6) {
+                if canPulse {
+                    Button {
+                        appState.toggleLocateZone(primaryHref)
+                    } label: {
+                        Label(isPulsing ? "Stop" : "Pulse", systemImage: isPulsing ? "stop.circle.fill" : "rays")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(isPulsing ? .amberAccent : .secondary)
+                    .controlSize(.mini)
+                    .help(isPulsing ? "Stop pulsing & restore light" : "Pulse this light to spot it in the room")
+                }
+
+                if let grp = group {
+                    Menu {
+                        ForEach(grp.zoneHrefs, id: \.self) { mHref in
+                            if let mz = appState.zoneByHref[mHref] {
+                                let count = appState.fixtures(for: mHref).count
+                                Button {
+                                    appState.viewMode = .floorPlan
+                                    appState.placementTarget = .fixture(zoneHref: mHref, kind: .downlight)
+                                } label: {
+                                    Label(
+                                        count == 0 ? "Pin \(mz.name)" : "+ Dot for \(mz.name) (\(count))",
+                                        systemImage: "mappin.and.ellipse"
+                                    )
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(
+                            isPlaced ? "Pinned (\(zFixtures.count))" : "Pin",
+                            systemImage: isPlaced ? "checkmark.circle.fill" : "mappin.and.ellipse"
+                        )
+                        .font(.caption2.weight(.semibold))
+                    }
+                    .controlSize(.mini)
+                    .tint(isPlaced ? .green : .cyan)
+                    .help("Drop each linked light onto the zoomed floor plan")
+                } else {
+                    Button {
+                        appState.viewMode = .floorPlan
+                        if isPinningThis {
+                            appState.placementTarget = nil
+                        } else {
+                            appState.placementTarget = .fixture(zoneHref: primaryHref, kind: .downlight)
+                        }
+                    } label: {
+                        Label(
+                            isPinningThis ? "Click Plan…" : (isPlaced ? "Pinned" : "Pin"),
+                            systemImage: isPinningThis ? "mappin.and.ellipse" : (isPlaced ? "checkmark.circle.fill" : "mappin.and.ellipse")
+                        )
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(isPinningThis ? Color.cyan : (isPlaced ? Color.green : Color.primary))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(isPinningThis ? .cyan : (isPlaced ? .green : .cyan))
+                    .controlSize(.mini)
+                    .help(isPlaced ? "Click to add another fixture dot on the floor plan" : "Click the zoomed floor plan to place this light")
+                }
+
+                if zone.isDimmed {
+                    TrimAwareSliderTrack(
+                        level: Binding(
+                            get: { appState.zoneLevels[primaryHref] ?? 0 },
+                            set: { raw in
+                                let target = (localTrim != nil)
+                                    ? appState.snapToLowEndTrim(zoneHref: primaryHref, level: raw)
+                                    : raw
+                                appState.setLiveZoneLevel(primaryHref, level: target)
+                            }
+                        ),
+                        lowEndTrim: localTrim,
+                        controlSize: .mini
+                    )
+                } else {
+                    Spacer(minLength: 0)
+                    Button(isOn ? "Turn Off" : "Turn On") {
+                        appState.toggleZone(primaryHref)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(cardBg, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(cardBorder, lineWidth: (isPulsing || isPinningThis) ? 1.4 : 1))
+    }
+}
+
+private struct RoomWallboxRow: View {
+    @Environment(AppState.self) private var appState
+    let wallbox: AppState.RoomWallboxGroup
+
+    var body: some View {
+        let lead = wallbox.lead
+        let devices = wallbox.devices
+        let isMulti = devices.count > 1
+        let isHidden = appState.isHiddenWallbox(devices)
+        let isPlaced = appState.gangPin(for: lead) != nil
+        let isFlashing = devices.contains { appState.isLocatingDevice($0.href) }
+        let isPinningThis: Bool = {
+            if case .keypad(let targetHref) = appState.placementTarget {
+                return devices.contains { $0.href == targetHref }
+            }
+            return false
+        }()
+        let canLocate = appState.canIdentifyDevice(lead)
+        let iconName: String = {
+            if isHidden { return "eye.slash" }
+            if lead.isOccupancySensor { return "figure.walk.motion" }
+            if isMulti { return "rectangle.split.3x1.fill" }
+            if lead.isPrimaryKeypad { return "rectangle.grid.1x2.fill" }
+            return "slider.vertical.3"
+        }()
+        let iconColor: Color = {
+            if isHidden { return .secondary }
+            if lead.isOccupancySensor { return .teal }
+            if lead.isPrimaryKeypad { return .cyan }
+            return .green
+        }()
+        let cardBorder: Color = {
+            if isPinningThis || isFlashing { return Color.cyan.opacity(0.85) }
+            return Color.white.opacity(0.08)
+        }()
+        let cardBg: Color = {
+            if isPinningThis || isFlashing { return Color.cyan.opacity(0.10) }
+            return Color.white.opacity(0.045)
+        }()
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                Image(systemName: iconName)
+                    .font(.callout)
+                    .foregroundStyle(iconColor)
+                    .frame(width: 20)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    if let stHref = lead.controlStationHref, !isMulti {
+                        InlineEditableField(
+                            value: lead.stationName,
+                            placeholder: "Control Name",
+                            badge: nil,
+                            font: .callout.weight(.semibold),
+                            onCommit: { newName in
+                                Task { await appState.renameControlStation(stHref, to: newName) }
+                            }
+                        )
+                    } else {
+                        Text(isMulti ? appState.gangDisplayName(for: devices) : appState.displayName(for: lead))
+                            .font(.callout.weight(.semibold))
+                            .lineLimit(1)
+                    }
+
+                    if isMulti {
+                        let slotSummary = devices.map { appState.displayName(for: $0) }.joined(separator: " · ")
+                        Text("\(devices.count)-gang · \(slotSummary)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    } else if !lead.localZoneHrefs.isEmpty {
+                        let loadName = lead.localZoneHrefs.compactMap { appState.zoneByHref[$0]?.name }.joined(separator: ", ")
+                        Text("Load: \(loadName)")
+                            .font(.caption2)
+                            .foregroundStyle(.green.opacity(0.85))
+                            .lineLimit(1)
+                    } else if !lead.programmedButtons.isEmpty {
+                        Text("\(lead.programmedButtons.count) buttons")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if isHidden {
+                    Text("Hidden")
+                        .font(.system(size: 9, weight: .semibold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.white.opacity(0.10), in: Capsule())
+                        .foregroundStyle(.secondary)
+                }
+
+                Button {
+                    appState.selection = .keypad(lead.href)
+                    appState.selectedButtonHref = nil
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open full wallbox & button editor")
+            }
+
+            HStack(spacing: 6) {
+                if canLocate {
+                    Button {
+                        appState.toggleLocateDevice(lead)
+                    } label: {
+                        Label(isFlashing ? "Stop" : "Locate", systemImage: isFlashing ? "stop.circle.fill" : "dot.radiowaves.left.and.right")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(isFlashing ? .cyan : .secondary)
+                    .controlSize(.mini)
+                    .help(isFlashing ? "Stop flashing wall LEDs" : "Flash this switch or keypad’s wall LEDs")
+                }
+
+                Button {
+                    appState.viewMode = .floorPlan
+                    if isPinningThis {
+                        appState.placementTarget = nil
+                    } else {
+                        appState.placementTarget = .keypad(lead.href)
+                    }
+                } label: {
+                    Label(
+                        isPinningThis ? "Click Wall…" : (isPlaced ? "Pinned" : "Pin"),
+                        systemImage: isPinningThis ? "mappin.and.ellipse" : (isPlaced ? "checkmark.circle.fill" : "mappin.and.ellipse")
+                    )
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isPinningThis ? Color.cyan : (isPlaced ? Color.green : Color.primary))
+                }
+                .buttonStyle(.bordered)
+                .tint(isPinningThis ? .cyan : (isPlaced ? .green : .cyan))
+                .controlSize(.mini)
+                .help(isPlaced ? "Click to move this wallbox on the floor plan" : "Click the zoomed floor plan wall to place this wallbox")
+
+                Spacer(minLength: 0)
+
+                Button("Edit") {
+                    appState.selection = .keypad(lead.href)
+                    appState.selectedButtonHref = nil
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(cardBg, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(cardBorder, lineWidth: (isFlashing || isPinningThis) ? 1.4 : 1))
     }
 }
 

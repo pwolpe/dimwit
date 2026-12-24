@@ -157,6 +157,9 @@ struct FloorPlanCanvasView: View {
                             return appState.highlightedZones[zone.href]
                         }()
 
+                        let isInFocusedRoom = appState.isZoneInFocusedRoom(zone.href)
+                        let hasRoomFocus = appState.focusedRoomId != nil
+                        let dimmedByRoomFocus = hasRoomFocus && !isInFocusedRoom && !isPainting && !isPreviewingButton && !isXRayHighlighted && appState.selection != .zone(primaryHref) && !isLightLinkCandidate
                         let lightMatchesMapFilter = appState.floorPlanPinFilter == .all
                             || appState.floorPlanPinFilter == .lights
                             || isPainting
@@ -180,6 +183,7 @@ struct FloorPlanCanvasView: View {
                             highlightTarget: highlightLabel,
                             isHovered: hoveredZoneHref == zone.href,
                             isDraggable: isLayoutUnlocked,
+                            showAlwaysLabel: isInFocusedRoom && zoom >= 1.45,
                             onSelect: {
                                 if let src = appState.lightLinkPickSourceHref, isLightLinkCandidate {
                                     appState.linkLights(sourceHref: src, partnerHref: zone.href)
@@ -201,7 +205,7 @@ struct FloorPlanCanvasView: View {
                                 appState.moveFixture(zoneHref: zone.href, fixtureId: fx.id, to: newPlanPt)
                             }
                         )
-                        .opacity(lightMatchesMapFilter ? 1.0 : 0.16)
+                        .opacity(!lightMatchesMapFilter ? 0.16 : (dimmedByRoomFocus ? 0.28 : 1.0))
                         .allowsHitTesting(lightMatchesMapFilter)
                         .onHover { isOver in
                             if isOver {
@@ -256,6 +260,8 @@ struct FloorPlanCanvasView: View {
                     }()
                     let titleLabel = gangDevs.count > 1 ? appState.gangDisplayName(for: gangDevs) : appState.displayName(for: keypad)
                     let isHiddenBank = appState.isHiddenWallbox(gangDevs)
+                    let isWbInFocusedRoom = appState.isWallboxInFocusedRoom(gangDevs)
+                    let dimmedWbByRoomFocus = appState.focusedRoomId != nil && !isWbInFocusedRoom && !isGangSelected && !isGangHighlighted && !isGangPulsing && !isGangHovered
 
                     KeypadPinView(
                         keypad: keypad,
@@ -263,6 +269,7 @@ struct FloorPlanCanvasView: View {
                         displayTitle: titleLabel,
                         isOccupiedSensor: keypad.isOccupancySensor && appState.isOccupied(keypad),
                         isHiddenBank: isHiddenBank,
+                        showAlwaysLabel: isWbInFocusedRoom && zoom >= 1.45 && !isHiddenBank,
                         isSelected: isGangSelected,
                         isHighlighted: isGangHighlighted,
                         isPulsing: isGangPulsing,
@@ -287,7 +294,7 @@ struct FloorPlanCanvasView: View {
                             appState.moveKeypadPin(keypad.href, to: newPlanPt)
                         }
                     )
-                    .opacity(wallboxMatchesFilter ? 1.0 : 0.14)
+                    .opacity(!wallboxMatchesFilter ? 0.14 : (dimmedWbByRoomFocus ? 0.28 : 1.0))
                     .allowsHitTesting(wallboxMatchesFilter)
                     .onHover { isOver in
                         if isOver {
@@ -297,6 +304,60 @@ struct FloorPlanCanvasView: View {
                         }
                     }
                     .position(screenPt)
+                }
+
+                // 4.0 Room Focus Top-Left Breadcrumb Pill (quick return to Whole Apartment!)
+                if let focusedId = appState.focusedRoomId,
+                   let focusedRoom = appState.room(byId: focusedId) {
+                    let roomLights = appState.displayZones.filter { appState.roomId(for: $0) == focusedId }
+                    let pinnedCount = roomLights.filter { !appState.combinedFixtures(for: $0.href).isEmpty }.count
+                    VStack {
+                        HStack {
+                            HStack(spacing: 8) {
+                                Button {
+                                    appState.exitRoomFocus(clearSelection: false)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                            .font(.caption2.weight(.semibold))
+                                        Text("Whole Plan")
+                                            .font(.caption.weight(.semibold))
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help("Zoom back out to the entire apartment (Esc)")
+
+                                Button {
+                                    appState.selection = .area(focusedId)
+                                    appState.selectedButtonHref = nil
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Text(focusedRoom.name)
+                                            .font(.caption.bold())
+                                            .foregroundStyle(.cyan)
+                                        if !roomLights.isEmpty {
+                                            Text("· \(pinnedCount)/\(roomLights.count) pinned")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .help("Show \(focusedRoom.name) checklist in Inspector")
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().stroke(Color.cyan.opacity(0.45), lineWidth: 1))
+                            .shadow(color: .black.opacity(0.35), radius: 8)
+
+                            Spacer()
+                        }
+                        .padding(.leading, 14)
+                        .padding(.top, 14)
+                        Spacer()
+                    }
                 }
 
                 // 4a. Visual Scene Painting Banner & Floating Quick Slider
@@ -593,7 +654,8 @@ struct FloorPlanCanvasView: View {
                             Divider().frame(height: 14)
 
                             Button("Fit") {
-                                withAnimation(.snappy(duration: 0.2)) {
+                                appState.exitRoomFocus(clearSelection: false)
+                                withAnimation(.spring(response: 0.35, dampingFraction: 0.88)) {
                                     zoom = 1.0
                                     pan = .zero
                                 }
@@ -695,11 +757,90 @@ struct FloorPlanCanvasView: View {
                     appState.mirrorPickSourceHref = nil
                 } else if appState.placementTarget != nil {
                     appState.placementTarget = nil
+                } else if appState.focusedRoomId != nil {
+                    appState.exitRoomFocus(clearSelection: false)
                 } else {
                     appState.selection = .none
                     appState.selectedButtonHref = nil
                 }
             }
+            .onAppear {
+                if let rid = appState.focusedRoomId {
+                    animateToRoom(rid, viewport: geo.size)
+                }
+            }
+            .onChange(of: appState.selection) { _, newSel in
+                switch newSel {
+                case .area(let rid):
+                    if appState.floorPlanBounds(forRoom: rid) != nil {
+                        if appState.focusedRoomId != rid {
+                            appState.focusedRoomId = rid
+                        }
+                        animateToRoom(rid, viewport: geo.size)
+                    } else if appState.focusedRoomId != nil {
+                        appState.focusedRoomId = nil
+                        animateToRoom(nil, viewport: geo.size)
+                    }
+                case .zone(let zHref):
+                    if let focused = appState.focusedRoomId,
+                       !appState.isZoneInFocusedRoom(zHref) {
+                        appState.focusedRoomId = nil
+                        animateToRoom(nil, viewport: geo.size)
+                    }
+                case .keypad(let kHref):
+                    if let focused = appState.focusedRoomId,
+                       let kp = appState.keypadByHref[kHref],
+                       appState.roomId(for: kp) != focused {
+                        appState.focusedRoomId = nil
+                        animateToRoom(nil, viewport: geo.size)
+                    }
+                case .none, .behavior:
+                    if appState.focusedRoomId != nil {
+                        appState.focusedRoomId = nil
+                        animateToRoom(nil, viewport: geo.size)
+                    }
+                }
+            }
+            .onChange(of: appState.focusedRoomId) { _, newRoomId in
+                animateToRoom(newRoomId, viewport: geo.size)
+            }
+        }
+    }
+
+    private func animateToRoom(_ roomId: String?, viewport: CGSize) {
+        guard let roomId,
+              let rect = appState.floorPlanBounds(forRoom: roomId),
+              viewport.width > 80, viewport.height > 80 else {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.88)) {
+                zoom = 1.0
+                pan = .zero
+            }
+            return
+        }
+
+        let b = appState.apartment.bounds
+        let pad: CGFloat = 36
+        let availW = max(1, viewport.width - pad * 2)
+        let availH = max(1, viewport.height - pad * 2)
+        let fitScale = min(availW / CGFloat(b.width), availH / CGFloat(b.height))
+
+        let desiredScale = min(
+            max(1, viewport.width - 76) / rect.width,
+            max(1, viewport.height - 128) / rect.height
+        )
+        let targetZoom = max(1.25, min(4.2, desiredScale / fitScale))
+        let actualScale = fitScale * targetZoom
+
+        let boundsMidX = CGFloat(b.minX + b.width / 2.0)
+        let boundsMidY = CGFloat(b.minY + b.height / 2.0)
+        let targetPan = CGSize(
+            width: (boundsMidX - rect.midX) * actualScale,
+            height: (rect.midY - boundsMidY) * actualScale
+        )
+
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+            zoom = targetZoom
+            pan = targetPan
         }
     }
 
@@ -895,12 +1036,18 @@ struct FloorPlanCanvasView: View {
                 ctx.fill(path, with: .color(Color.green.opacity(0.08)))
             }
 
+            let focusedFPIds = appState.focusedFloorPlanRoomIds()
+            let isRoomFocused = focusedFPIds.contains(room.id)
             let isRoomSelected = selectedRoomId.map {
                 (appState.userStore.floorPlanRoomLinks[room.id] ?? []).contains($0)
             } ?? false
 
-            if isRoomSelected {
-                ctx.stroke(path, with: .color(Color.cyan.opacity(0.85)), lineWidth: 2.0)
+            if !focusedFPIds.isEmpty && !isRoomFocused {
+                ctx.fill(path, with: .color(Color(red: 0.055, green: 0.062, blue: 0.080).opacity(0.46)))
+            }
+
+            if isRoomFocused || isRoomSelected {
+                ctx.stroke(path, with: .color(Color.cyan.opacity(0.88)), lineWidth: isRoomFocused ? 2.4 : 2.0)
             } else if live.isOccupied {
                 ctx.stroke(path, with: .color(Color.green.opacity(0.65)), lineWidth: 1.4)
             } else {
@@ -1422,6 +1569,7 @@ private struct FixturePinView: View {
     let highlightTarget: String?
     let isHovered: Bool
     let isDraggable: Bool
+    var showAlwaysLabel: Bool = false
     let onSelect: () -> Void
     let onDoubleTap: () -> Void
     let onDragEnd: (CGSize) -> Void
@@ -1494,7 +1642,7 @@ private struct FixturePinView: View {
                     }
                 }
 
-                if isHovered || isSelected || isHighlighted || isLinkCandidate || (isPaintingMode && isIncludedInPaint) {
+                if showAlwaysLabel || isHovered || isSelected || isHighlighted || isLinkCandidate || (isPaintingMode && isIncludedInPaint) {
                     HStack(spacing: 3) {
                         Text(isLinkCandidate ? "Link: \(displayName)" : displayName)
                             .lineLimit(1)
@@ -1849,6 +1997,7 @@ private struct KeypadPinView: View {
     let displayTitle: String
     var isOccupiedSensor: Bool = false
     var isHiddenBank: Bool = false
+    var showAlwaysLabel: Bool = false
     let isSelected: Bool
     let isHighlighted: Bool
     let isPulsing: Bool
@@ -2018,7 +2167,7 @@ private struct KeypadPinView: View {
                         .padding(.vertical, 2)
                         .background(Color.purple.opacity(0.90), in: Capsule())
                         .fixedSize()
-                } else if isHovered || isSelected || isHighlighted || isPulsing || isMirrorCandidate {
+                } else if showAlwaysLabel || isHovered || isSelected || isHighlighted || isPulsing || isMirrorCandidate {
                     Text(isMirrorCandidate ? "Link: \(displayTitle)" : displayTitle)
                         .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                         .padding(.horizontal, 5)

@@ -217,6 +217,7 @@ final class AppState {
     var statusBanner: String?
     var lastError: String?
     var selection: AppSelection = .none
+    var focusedRoomId: String?             // When non-nil, Floor Plan smoothly zooms into this room!
     var selectedButtonHref: String?
     var selectedSlot: PresetSlot = .primary
     var previewButtonHref: String?         // Hover-previewing a button's scene live on the Floor Plan!
@@ -512,6 +513,35 @@ final class AppState {
             result.append(PlacedWallboxPin(id: lead.href, devices: sibs, lead: lead, pin: pin))
         }
         return result
+    }
+
+    struct RoomWallboxGroup: Identifiable {
+        let id: String
+        let lead: LutronKeypadDevice
+        let devices: [LutronKeypadDevice]
+    }
+
+    /// Physical wallboxes inside a room (deduplicated so multi-gang boxes show as one clean row).
+    func wallboxGroups(inRoom roomId: String) -> [RoomWallboxGroup] {
+        let roomControls = allWallControls.filter { self.roomId(for: $0) == roomId && ($0.isPhantom == false || showPhantomKeypads) }
+        var seen = Set<String>()
+        var result: [RoomWallboxGroup] = []
+        for ctrl in roomControls {
+            guard !seen.contains(ctrl.href) else { continue }
+            let sibs = wallboxSiblings(for: ctrl)
+            for s in sibs { seen.insert(s.href) }
+            let lead = sibs.first(where: { $0.isPrimaryKeypad && !$0.isOccupancySensor }) ?? sibs[0]
+            result.append(RoomWallboxGroup(id: lead.href, lead: lead, devices: sibs))
+        }
+        return result.sorted { a, b in
+            let aKp = a.devices.contains { $0.isPrimaryKeypad && !$0.isOccupancySensor }
+            let bKp = b.devices.contains { $0.isPrimaryKeypad && !$0.isOccupancySensor }
+            if aKp != bKp { return aKp }
+            let aHid = isHiddenWallbox(a.devices)
+            let bHid = isHiddenWallbox(b.devices)
+            if aHid != bHid { return !aHid }
+            return gangDisplayName(for: a.devices).localizedCaseInsensitiveCompare(gangDisplayName(for: b.devices)) == .orderedAscending
+        }
     }
 
     /// Manually group two devices (or merge their gangs) into one physical multi-gang wallbox!
@@ -2737,6 +2767,11 @@ final class AppState {
     }
 
     func placePin(for target: PlacementTarget, at point: CGPoint) {
+        let stayInRoom: Bool = {
+            if case .area = selection { return true }
+            return false
+        }()
+
         switch target {
         case .fixture(let zHref, let kind):
             // Simple, single-click architectural dot placement (no multi-click lines)
@@ -2744,7 +2779,11 @@ final class AppState {
             let fx = ZoneFixture(kind: normalizedKind, x: point.x, y: point.y)
             userStore.zoneFixtures[zHref, default: []].append(fx)
             placementTarget = nil
-            selection = .zone(primaryZoneHref(for: zHref))
+            if stayInRoom {
+                if isLocatingZone(zHref) { stopLocate() }
+            } else {
+                selection = .zone(primaryZoneHref(for: zHref))
+            }
         case .keypad(let href):
             let isSensor = keypadByHref[href]?.isOccupancySensor ?? false
             let finalPt = isSensor ? point : snapPointToNearestWall(point).point
@@ -2757,7 +2796,11 @@ final class AppState {
                 userStore.keypadPins[href] = pin
             }
             placementTarget = nil
-            selection = .keypad(href)
+            if stayInRoom {
+                if isLocatingDevice(href) { stopLocate() }
+            } else {
+                selection = .keypad(href)
+            }
         }
         saveUserStore()
     }
@@ -3466,6 +3509,79 @@ final class AppState {
             rIds.contains(roomId) ? fpId : nil
         })
         return apartment.rooms.filter { matchedIds.contains($0.id) }
+    }
+
+    func focusRoom(_ roomId: String?, selectArea: Bool = true) {
+        focusedRoomId = roomId
+        if selectArea {
+            selection = roomId.map { .area($0) } ?? .none
+            selectedButtonHref = nil
+        }
+    }
+
+    func exitRoomFocus(clearSelection: Bool = false) {
+        focusedRoomId = nil
+        if clearSelection {
+            selection = .none
+            selectedButtonHref = nil
+        }
+    }
+
+    func focusedFloorPlanRoomIds() -> Set<String> {
+        guard let roomId = focusedRoomId else { return [] }
+        return Set(linkedFloorPlanRooms(forRoom: roomId).map(\.id))
+    }
+
+    /// Computes plan-space bounding box (in feet, with breathing margin) for zooming the Floor Plan into a room.
+    func floorPlanBounds(forRoom roomId: String, marginFeet: CGFloat = 2.6) -> CGRect? {
+        var minX = CGFloat.greatestFiniteMagnitude
+        var maxX = -CGFloat.greatestFiniteMagnitude
+        var minY = CGFloat.greatestFiniteMagnitude
+        var maxY = -CGFloat.greatestFiniteMagnitude
+
+        func include(_ pt: CGPoint) {
+            minX = min(minX, pt.x)
+            maxX = max(maxX, pt.x)
+            minY = min(minY, pt.y)
+            maxY = max(maxY, pt.y)
+        }
+
+        let linkedFP = linkedFloorPlanRooms(forRoom: roomId)
+        for fp in linkedFP {
+            for pt in fp.cgPolygon {
+                include(pt)
+            }
+        }
+
+        // Also include any already-placed pins belonging to this room so nothing is clipped
+        for z in zones where self.roomId(for: z) == roomId {
+            for fx in fixtures(for: z.href) {
+                include(fx.midpoint)
+            }
+        }
+        for kp in allWallControls where self.roomId(for: kp) == roomId {
+            if let pin = userStore.keypadPins[kp.href] {
+                include(pin.point)
+            }
+        }
+
+        guard minX < maxX, minY < maxY else { return nil }
+        return CGRect(
+            x: minX - marginFeet,
+            y: minY - marginFeet,
+            width: max(6.0, (maxX - minX) + marginFeet * 2),
+            height: max(6.0, (maxY - minY) + marginFeet * 2)
+        )
+    }
+
+    func isZoneInFocusedRoom(_ zoneHref: String) -> Bool {
+        guard let focused = focusedRoomId, let z = zoneByHref[zoneHref] else { return false }
+        return roomId(for: z) == focused
+    }
+
+    func isWallboxInFocusedRoom(_ devices: [LutronKeypadDevice]) -> Bool {
+        guard let focused = focusedRoomId else { return false }
+        return devices.contains { roomId(for: $0) == focused }
     }
 
     func toggleFloorPlanLink(floorPlanRoomId: String, roomId: String) {
