@@ -177,10 +177,10 @@ enum EngravingExporter {
 
         func finishHex(_ finish: FaceplateFinish) -> (bg: String, fg: String, border: String) {
             switch finish {
-            case .white:       return ("#f7f7f5", "#1c1c1e", "#d4d4d0")
-            case .lightAlmond: return ("#efe7d6", "#2a251d", "#cfc4ae")
-            case .gray:        return ("#73777c", "#ffffff", "#5a5e63")
-            case .black:       return ("#212225", "#f4f4f6", "#3b3d42")
+            case .white, .whiteGray: return ("#f7f7f5", "#1c1c1e", "#d4d4d0")
+            case .lightAlmond:       return ("#efe7d6", "#2a251d", "#cfc4ae")
+            case .gray:              return ("#73777c", "#ffffff", "#5a5e63")
+            case .black:             return ("#212225", "#f4f4f6", "#3b3d42")
             }
         }
 

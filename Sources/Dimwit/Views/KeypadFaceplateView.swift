@@ -2,24 +2,40 @@ import SwiftUI
 
 enum FaceplateFinish: String, CaseIterable, Identifiable {
     case white = "White"
+    case whiteGray = "White / Gray"
     case lightAlmond = "Light Almond"
     case gray = "Gray"
     case black = "Black"
 
     var id: String { rawValue }
 
-    var swatchColor: Color {
+    var swatchColor: LinearGradient {
         switch self {
-        case .white:       return Color(white: 0.94)
-        case .lightAlmond: return Color(red: 0.92, green: 0.88, blue: 0.80)
-        case .gray:        return Color(white: 0.48)
-        case .black:       return Color(white: 0.14)
+        case .white:
+            return LinearGradient(colors: [Color(white: 0.94), Color(white: 0.94)], startPoint: .top, endPoint: .bottom)
+        case .whiteGray:
+            return LinearGradient(
+                stops: [
+                    .init(color: Color(white: 0.96), location: 0.0),
+                    .init(color: Color(white: 0.96), location: 0.5),
+                    .init(color: Color(white: 0.48), location: 0.5),
+                    .init(color: Color(white: 0.48), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        case .lightAlmond:
+            return LinearGradient(colors: [Color(red: 0.92, green: 0.88, blue: 0.80), Color(red: 0.92, green: 0.88, blue: 0.80)], startPoint: .top, endPoint: .bottom)
+        case .gray:
+            return LinearGradient(colors: [Color(white: 0.48), Color(white: 0.48)], startPoint: .top, endPoint: .bottom)
+        case .black:
+            return LinearGradient(colors: [Color(white: 0.14), Color(white: 0.14)], startPoint: .top, endPoint: .bottom)
         }
     }
 
     var plateBackground: LinearGradient {
         switch self {
-        case .white:
+        case .white, .whiteGray:
             return LinearGradient(
                 colors: [Color(white: 0.965), Color(white: 0.905)],
                 startPoint: .topLeading,
@@ -48,25 +64,25 @@ enum FaceplateFinish: String, CaseIterable, Identifiable {
 
     var insertBackground: Color {
         switch self {
-        case .white:       return Color(white: 0.885)
-        case .lightAlmond: return Color(red: 0.86, green: 0.81, blue: 0.72)
-        case .gray:        return Color(white: 0.41)
-        case .black:       return Color(white: 0.105)
+        case .white, .whiteGray: return Color(white: 0.885)
+        case .lightAlmond:       return Color(red: 0.86, green: 0.81, blue: 0.72)
+        case .gray:              return Color(white: 0.41)
+        case .black:             return Color(white: 0.105)
         }
     }
 
     var bezelGroove: Color {
         switch self {
-        case .white:       return Color.black.opacity(0.20)
-        case .lightAlmond: return Color.black.opacity(0.22)
-        case .gray:        return Color.black.opacity(0.38)
-        case .black:       return Color.black.opacity(0.65)
+        case .white, .whiteGray: return Color.black.opacity(0.20)
+        case .lightAlmond:       return Color.black.opacity(0.22)
+        case .gray:              return Color.black.opacity(0.38)
+        case .black:             return Color.black.opacity(0.65)
         }
     }
 
     var buttonFill: LinearGradient {
         switch self {
-        case .white:
+        case .white, .whiteGray:
             return LinearGradient(
                 colors: [Color(white: 0.995), Color(white: 0.935)],
                 startPoint: .top,
@@ -93,9 +109,18 @@ enum FaceplateFinish: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Lutron GWG accent gray fill for the Favorite & Off buttons on White/Gray Pico remotes.
+    var picoAccentGrayFill: LinearGradient {
+        LinearGradient(
+            colors: [Color(white: 0.54), Color(white: 0.46)],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
     var buttonSelectedFill: LinearGradient {
         switch self {
-        case .white, .lightAlmond:
+        case .white, .whiteGray, .lightAlmond:
             return LinearGradient(
                 colors: [Color(red: 0.87, green: 0.96, blue: 1.0), Color(red: 0.78, green: 0.92, blue: 0.99)],
                 startPoint: .top,
@@ -118,30 +143,30 @@ enum FaceplateFinish: String, CaseIterable, Identifiable {
 
     var textColor: Color {
         switch self {
-        case .white, .lightAlmond: return Color(white: 0.16)
-        case .gray:                return Color(white: 0.96)
-        case .black:               return Color(white: 0.92)
+        case .white, .whiteGray, .lightAlmond: return Color(white: 0.16)
+        case .gray:                            return Color(white: 0.96)
+        case .black:                           return Color(white: 0.92)
         }
     }
 
     var plateBorder: Color {
         switch self {
-        case .white, .lightAlmond: return Color.white.opacity(0.90)
-        case .gray:                return Color.white.opacity(0.28)
-        case .black:               return Color.white.opacity(0.14)
+        case .white, .whiteGray, .lightAlmond: return Color.white.opacity(0.90)
+        case .gray:                            return Color.white.opacity(0.28)
+        case .black:                           return Color.white.opacity(0.14)
         }
     }
 
     var subtleDivider: Color {
         switch self {
-        case .white, .lightAlmond: return Color.black.opacity(0.15)
-        case .gray:                return Color.black.opacity(0.25)
-        case .black:               return Color.white.opacity(0.12)
+        case .white, .whiteGray, .lightAlmond: return Color.black.opacity(0.15)
+        case .gray:                            return Color.black.opacity(0.25)
+        case .black:                           return Color.white.opacity(0.12)
         }
     }
 
     var isLightSurface: Bool {
-        self == .white || self == .lightAlmond
+        self == .white || self == .whiteGray || self == .lightAlmond
     }
 }
 
@@ -489,28 +514,71 @@ struct KeypadFaceplateView: View {
         .padding(.vertical, 1)
     }
 
+    /// Authentic Lutron Pico 3-Button with Raise/Lower (PJ2-3BRL-GWG-L01 / GWH-L01):
+    /// Iconic interlocking curved Raise/Lower buttons hugging the centered circular Favorite button,
+    /// radiant bulb (On), solid ▲/▼ triangles, plain bulb (Off), and top-right status LED pinhole.
     private func pico3BRLLayout(height: CGFloat) -> some View {
-        let gap: CGFloat = 1.5
-        let usable = height - gap * 4
-        let endH = usable * 0.245
-        let arrowH = usable * 0.165
-        let favH = usable * 0.18
+        let gap: CGFloat = 1.6
+        let endH = height * 0.235
+        let middleH = height - endH * 2 - gap * 2
+        let favDia = min(middleH * 0.44, picoWidth * 0.50)
+        let notchRadius = favDia / 2.0 + 1.8
+        let arrowH = (middleH - gap) / 2.0
+        let isTwoToneGray = (finish == .whiteGray)
+        let isPressedAny = appState.lastPressedKeypadHref == keypad.href
 
         return VStack(spacing: gap) {
+            // 1. Top Button (On — radiant lightbulb + tiny top-right status LED pinhole!)
             if let onBtn = button(number: 0) {
-                faceplateButton(btn: onBtn, height: endH, style: .picoIcon("sun.max.fill"))
+                picoEndButton(
+                    btn: onBtn,
+                    height: endH,
+                    symbol: "lightbulb.max",
+                    useAccentGray: false,
+                    showStatusPinhole: true,
+                    pinholeLit: isPressedAny
+                )
             }
-            if let raiseBtn = button(number: 3) {
-                faceplateButton(btn: raiseBtn, height: arrowH, style: .picoArrow("chevron.up"))
+
+            // 2-4. Center interlocking cluster: Concave Raise ▲ + Round Favorite ● + Concave Lower ▼
+            ZStack {
+                VStack(spacing: gap) {
+                    if let raiseBtn = button(number: 3) {
+                        picoConcaveArrowButton(
+                            btn: raiseBtn,
+                            height: arrowH,
+                            notchOnBottom: true,
+                            notchRadius: notchRadius,
+                            symbol: "arrowtriangle.up.fill"
+                        )
+                    }
+                    if let lowerBtn = button(number: 4) {
+                        picoConcaveArrowButton(
+                            btn: lowerBtn,
+                            height: arrowH,
+                            notchOnBottom: false,
+                            notchRadius: notchRadius,
+                            symbol: "arrowtriangle.down.fill"
+                        )
+                    }
+                }
+
+                if let favBtn = button(number: 1) {
+                    picoFavoriteCircle(btn: favBtn, diameter: favDia, useAccentGray: isTwoToneGray)
+                }
             }
-            if let favBtn = button(number: 1) {
-                picoFavoriteCircle(btn: favBtn, height: favH)
-            }
-            if let lowerBtn = button(number: 4) {
-                faceplateButton(btn: lowerBtn, height: arrowH, style: .picoArrow("chevron.down"))
-            }
+            .frame(height: middleH)
+
+            // 5. Bottom Button (Off — plain lightbulb, Gray on PJ2-3BRL-GWG!)
             if let offBtn = button(number: 2) {
-                faceplateButton(btn: offBtn, height: endH, style: .picoIcon("lightbulb"))
+                picoEndButton(
+                    btn: offBtn,
+                    height: endH,
+                    symbol: "lightbulb",
+                    useAccentGray: isTwoToneGray,
+                    showStatusPinhole: false,
+                    pinholeLit: false
+                )
             }
         }
     }
@@ -530,12 +598,14 @@ struct KeypadFaceplateView: View {
     private func pico2BLayout(height: CGFloat) -> some View {
         let gap: CGFloat = 2.0
         let btnH = (height - gap) / 2.0
+        let isTwoToneGray = (finish == .whiteGray)
+        let isPressedAny = appState.lastPressedKeypadHref == keypad.href
         return VStack(spacing: gap) {
             if let onBtn = button(number: 0) {
-                faceplateButton(btn: onBtn, height: btnH, style: .picoIcon("sun.max.fill"))
+                picoEndButton(btn: onBtn, height: btnH, symbol: "lightbulb.max", useAccentGray: false, showStatusPinhole: true, pinholeLit: isPressedAny)
             }
             if let offBtn = button(number: 2) {
-                faceplateButton(btn: offBtn, height: btnH, style: .picoIcon("lightbulb"))
+                picoEndButton(btn: offBtn, height: btnH, symbol: "lightbulb", useAccentGray: isTwoToneGray, showStatusPinhole: false, pinholeLit: false)
             }
         }
     }
@@ -754,29 +824,159 @@ struct KeypadFaceplateView: View {
         }
     }
 
-    private func picoFavoriteCircle(btn: LutronButton, height: CGFloat) -> some View {
+    /// Top/Bottom Pico Light icon button (with optional Lutron GWG gray accent & status LED pinhole).
+    private func picoEndButton(
+        btn: LutronButton,
+        height: CGFloat,
+        symbol: String,
+        useAccentGray: Bool,
+        showStatusPinhole: Bool,
+        pinholeLit: Bool
+    ) -> some View {
+        let isSelected = appState.selectedButtonHref == btn.href
+        let isPressedLive = appState.lastPressedButtonHref == btn.href
+        let fillGradient: LinearGradient = isSelected
+            ? finish.buttonSelectedFill
+            : (useAccentGray ? finish.picoAccentGrayFill : finish.buttonFill)
+        let iconColor: Color = isSelected
+            ? finish.textColor
+            : (useAccentGray ? Color.white.opacity(0.92) : finish.textColor.opacity(0.82))
+        let strokeColor: Color = (isSelected || isPressedLive) ? Color.cyan : finish.subtleDivider
+
+        return ZStack {
+            RoundedRectangle(cornerRadius: 2.0, style: .continuous)
+                .fill(fillGradient)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 2.0, style: .continuous)
+                        .stroke(strokeColor, lineWidth: (isSelected || isPressedLive) ? 1.5 : 0.6)
+                )
+
+            Image(systemName: symbol)
+                .font(.system(size: min(14, height * 0.42), weight: .regular))
+                .foregroundStyle(iconColor)
+
+            if showStatusPinhole {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Circle()
+                            .fill(pinholeLit ? Color.green : Color.black.opacity(0.24))
+                            .frame(width: 2.4, height: 2.4)
+                            .shadow(color: pinholeLit ? Color.green : .clear, radius: 2)
+                            .padding(.top, 3.5)
+                            .padding(.trailing, 3.5)
+                    }
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .contentShape(Rectangle())
+        .onHover { isOver in
+            guard btn.primaryPresetHref != nil else { return }
+            if isOver {
+                appState.previewButtonHref = btn.href
+                appState.previewSlot = .primary
+            } else if appState.previewButtonHref == btn.href {
+                appState.previewButtonHref = nil
+            }
+        }
+        .onTapGesture {
+            handleButtonTap(btn)
+        }
+    }
+
+    /// Curved Raise (▲) or Lower (▼) Pico button with semicircular cutout hugging the round Favorite button.
+    private func picoConcaveArrowButton(
+        btn: LutronButton,
+        height: CGFloat,
+        notchOnBottom: Bool,
+        notchRadius: CGFloat,
+        symbol: String
+    ) -> some View {
+        let isSelected = appState.selectedButtonHref == btn.href
+        let isPressedLive = appState.lastPressedButtonHref == btn.href
+        let shape = PicoConcaveButtonShape(notchOnBottom: notchOnBottom, notchRadius: notchRadius)
+        let strokeColor: Color = (isSelected || isPressedLive) ? Color.cyan : finish.subtleDivider
+
+        return ZStack {
+            shape
+                .fill(isSelected ? finish.buttonSelectedFill : finish.buttonFill)
+                .overlay(shape.stroke(strokeColor, lineWidth: (isSelected || isPressedLive) ? 1.4 : 0.6))
+
+            Image(systemName: symbol)
+                .font(.system(size: 7.5, weight: .bold))
+                .foregroundStyle(finish.textColor.opacity(0.76))
+                .offset(y: notchOnBottom ? -(notchRadius * 0.34) : (notchRadius * 0.34))
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .contentShape(shape)
+        .onHover { isOver in
+            guard btn.primaryPresetHref != nil else { return }
+            if isOver {
+                appState.previewButtonHref = btn.href
+                appState.previewSlot = .primary
+            } else if appState.previewButtonHref == btn.href {
+                appState.previewButtonHref = nil
+            }
+        }
+        .onTapGesture {
+            handleButtonTap(btn)
+        }
+        .help(notchOnBottom ? "Raise (Brighten)" : "Lower (Dim)")
+    }
+
+    private func handleButtonTap(_ btn: LutronButton) {
+        let now = Date()
+        let isDoubleClick = (lastTapButtonHref == btn.href) && (now.timeIntervalSince(lastTapAt) < 0.45)
+        lastTapButtonHref = btn.href
+        lastTapAt = now
+        if isDoubleClick {
+            appState.selection = .keypad(keypad.href)
+            appState.selectedButtonHref = btn.href
+            appState.selectedSlot = .primary
+            appState.pressButtonLive(btn.href)
+            lastTapButtonHref = nil
+        } else if btn.primaryPresetHref != nil {
+            appState.selection = .keypad(keypad.href)
+            appState.selectedButtonHref = btn.href
+            appState.selectedSlot = .primary
+        } else {
+            appState.selection = .keypad(keypad.href)
+            appState.pressButtonLive(btn.href)
+        }
+    }
+
+    private func picoFavoriteCircle(btn: LutronButton, diameter: CGFloat, useAccentGray: Bool) -> some View {
         let isSelected = appState.selectedButtonHref == btn.href
         let isPressedLive = appState.lastPressedButtonHref == btn.href
         let syncState = appState.syncState(for: btn.href, slot: .primary)
         let dotColor = buttonLEDColor(syncState: syncState, isSelected: isSelected, isPressed: isPressedLive)
-        let dia = min(17, height - 2)
+        let fillGrad = isSelected
+            ? finish.buttonSelectedFill
+            : (useAccentGray ? finish.picoAccentGrayFill : finish.buttonFill)
+        let centerDotFill: Color = syncState.behaviorId != nil
+            ? dotColor
+            : (useAccentGray && !isSelected ? Color.white.opacity(0.88) : finish.textColor.opacity(0.55))
 
         return ZStack {
             Circle()
-                .fill(isSelected ? finish.buttonSelectedFill : finish.buttonFill)
-                .frame(width: dia, height: dia)
+                .fill(fillGrad)
+                .frame(width: diameter, height: diameter)
                 .overlay(
                     Circle().stroke(
                         (isSelected || isPressedLive) ? Color.cyan : finish.subtleDivider,
-                        lineWidth: (isSelected || isPressedLive) ? 1.4 : 0.7
+                        lineWidth: (isSelected || isPressedLive) ? 1.5 : 0.7
                     )
                 )
+                .shadow(color: Color.black.opacity(0.14), radius: 1.5, y: 0.6)
             Circle()
-                .fill(syncState.behaviorId != nil ? dotColor : finish.textColor.opacity(0.45))
+                .fill(centerDotFill)
                 .frame(width: 4.5, height: 4.5)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: height)
         .contentShape(Circle())
         .onHover { isOver in
             guard btn.primaryPresetHref != nil else { return }
@@ -788,23 +988,9 @@ struct KeypadFaceplateView: View {
             }
         }
         .onTapGesture {
-            let now = Date()
-            let isDoubleClick = (lastTapButtonHref == btn.href) && (now.timeIntervalSince(lastTapAt) < 0.45)
-            lastTapButtonHref = btn.href
-            lastTapAt = now
-            if isDoubleClick {
-                appState.selection = .keypad(keypad.href)
-                appState.selectedButtonHref = btn.href
-                appState.selectedSlot = .primary
-                appState.pressButtonLive(btn.href)
-                lastTapButtonHref = nil
-            } else {
-                appState.selection = .keypad(keypad.href)
-                appState.selectedButtonHref = btn.href
-                appState.selectedSlot = .primary
-            }
+            handleButtonTap(btn)
         }
-        .help("\(btn.displayLabel) (Favorite button)")
+        .help("\(btn.displayLabel) (Favorite preset button)")
     }
 
     private func raiseLowerSplitBar(lowerBtn: LutronButton?, raiseBtn: LutronButton?, height: CGFloat) -> some View {
@@ -1010,5 +1196,62 @@ struct MultiGangWallplateView: View {
             dropTargetHref = targeted ? dev.href : (dropTargetHref == dev.href ? nil : dropTargetHref)
         }
         .help("Slot \(index + 1): \(shortCaption) · Click to select · Drag onto another slot to reorder")
+    }
+}
+
+/// Exact concave-notched Raise / Lower button silhouette for Lutron PJ2-3BRL Pico remotes,
+/// hugging the centered circular Favorite button seamlessly.
+private struct PicoConcaveButtonShape: Shape {
+    let notchOnBottom: Bool
+    let notchRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let cr: CGFloat = 2.0
+        let r = min(notchRadius, rect.width * 0.44, rect.height * 0.85)
+        var p = Path()
+
+        if notchOnBottom {
+            // Top edge (rounded top-left -> top-right)
+            p.move(to: CGPoint(x: rect.minX, y: rect.minY + cr))
+            p.addQuadCurve(to: CGPoint(x: rect.minX + cr, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX - cr, y: rect.minY))
+            p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + cr), control: CGPoint(x: rect.maxX, y: rect.minY))
+            // Right edge down to bottom-right
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - cr))
+            p.addQuadCurve(to: CGPoint(x: rect.maxX - cr, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
+            // Bottom edge with concave semicircular arc hugging the top of the round Favorite button
+            p.addLine(to: CGPoint(x: rect.midX + r, y: rect.maxY))
+            p.addArc(
+                center: CGPoint(x: rect.midX, y: rect.maxY),
+                radius: r,
+                startAngle: .degrees(0),
+                endAngle: .degrees(180),
+                clockwise: true
+            )
+            p.addLine(to: CGPoint(x: rect.minX + cr, y: rect.maxY))
+            p.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - cr), control: CGPoint(x: rect.minX, y: rect.maxY))
+            p.closeSubpath()
+        } else {
+            // Top edge with concave semicircular arc hugging the bottom of the round Favorite button
+            p.move(to: CGPoint(x: rect.minX, y: rect.minY + cr))
+            p.addQuadCurve(to: CGPoint(x: rect.minX + cr, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.midX - r, y: rect.minY))
+            p.addArc(
+                center: CGPoint(x: rect.midX, y: rect.minY),
+                radius: r,
+                startAngle: .degrees(180),
+                endAngle: .degrees(0),
+                clockwise: true
+            )
+            p.addLine(to: CGPoint(x: rect.maxX - cr, y: rect.minY))
+            p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + cr), control: CGPoint(x: rect.maxX, y: rect.minY))
+            // Right edge down -> bottom rounded corners -> left edge up
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - cr))
+            p.addQuadCurve(to: CGPoint(x: rect.maxX - cr, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.minX + cr, y: rect.maxY))
+            p.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - cr), control: CGPoint(x: rect.minX, y: rect.maxY))
+            p.closeSubpath()
+        }
+        return p
     }
 }
