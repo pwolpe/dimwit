@@ -1657,6 +1657,7 @@ private struct SelectedButtonDirectEditor: View {
     @State private var draftTargets: [BehaviorTarget] = []
     @State private var mismatchNotes: [String: String] = [:]
     @State private var isDirty = false
+    @State private var livePreviewWhileEditing = true
     @State private var loadedKey: String = ""
     @State private var showEngravingEditor = false
 
@@ -1938,6 +1939,11 @@ private struct SelectedButtonDirectEditor: View {
                             onChanged: {
                                 mismatchNotes.removeValue(forKey: zh)
                                 isDirty = true
+                                if livePreviewWhileEditing, idx < draftTargets.count {
+                                    let t = draftTargets[idx]
+                                    let lvl = t.kind == .dimmed ? t.level : (t.switchedOn ? 100 : 0)
+                                    appState.setLiveZoneLevel(zh, level: lvl)
+                                }
                             },
                             onLocate: {
                                 appState.toggleLocateZone(zh)
@@ -2027,6 +2033,16 @@ private struct SelectedButtonDirectEditor: View {
                 .font(.subheadline.weight(.semibold))
 
             Spacer()
+
+            Toggle(isOn: $livePreviewWhileEditing) {
+                Label("Live", systemImage: livePreviewWhileEditing ? "bolt.fill" : "bolt.slash")
+                    .font(.caption2.weight(.medium))
+            }
+            .toggleStyle(.button)
+            .buttonStyle(.bordered)
+            .tint(livePreviewWhileEditing ? .green : .secondary)
+            .controlSize(.mini)
+            .help("Dim lights live in the room as you adjust sliders below")
 
             Button {
                 appState.startPainting(button: button, slot: activeSlot)

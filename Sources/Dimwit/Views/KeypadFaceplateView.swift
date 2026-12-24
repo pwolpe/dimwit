@@ -150,6 +150,8 @@ enum FaceplateFinish: String, CaseIterable, Identifiable {
 struct KeypadFaceplateView: View {
     @Environment(AppState.self) private var appState
     let keypad: LutronKeypadDevice
+    @State private var lastTapButtonHref: String?
+    @State private var lastTapAt: Date = .distantPast
 
     // Exact Lutron true-to-scale proportions: 46 pt per physical inch
     private let ptPerInch: CGFloat = 46.0
@@ -657,11 +659,16 @@ struct KeypadFaceplateView: View {
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            appState.pressButtonLive(btn.href)
-        }
-        .onTapGesture(count: 1) {
-            if btn.primaryPresetHref != nil {
+        .onTapGesture {
+            let now = Date()
+            let isDoubleClick = (lastTapButtonHref == btn.href) && (now.timeIntervalSince(lastTapAt) < 0.45)
+            lastTapButtonHref = btn.href
+            lastTapAt = now
+
+            if isDoubleClick {
+                appState.pressButtonLive(btn.href)
+                lastTapButtonHref = nil
+            } else if btn.primaryPresetHref != nil {
                 appState.selectedButtonHref = btn.href
                 appState.selectedSlot = .primary
             } else {
@@ -736,10 +743,18 @@ struct KeypadFaceplateView: View {
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .contentShape(Circle())
-        .onTapGesture(count: 2) { appState.pressButtonLive(btn.href) }
-        .onTapGesture(count: 1) {
-            appState.selectedButtonHref = btn.href
-            appState.selectedSlot = .primary
+        .onTapGesture {
+            let now = Date()
+            let isDoubleClick = (lastTapButtonHref == btn.href) && (now.timeIntervalSince(lastTapAt) < 0.45)
+            lastTapButtonHref = btn.href
+            lastTapAt = now
+            if isDoubleClick {
+                appState.pressButtonLive(btn.href)
+                lastTapButtonHref = nil
+            } else {
+                appState.selectedButtonHref = btn.href
+                appState.selectedSlot = .primary
+            }
         }
         .help("\(btn.displayLabel) (Favorite button)")
     }

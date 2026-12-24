@@ -226,6 +226,8 @@ final class AppState {
     private var pulseClearTask: Task<Void, Never>?
     private var locateTask: Task<Void, Never>?
     private var photoScanTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var wakeObserver: NSObjectProtocol?
     private var locateSavedLevels: [String: Int] = [:]
     private var locateIdentifyingDeviceHref: String?
 
@@ -278,6 +280,18 @@ final class AppState {
         rebuildIndices()
         if userStore.floorPlanRoomLinks.isEmpty && !areas.isEmpty {
             _ = autoConnectFloorPlanRooms(silent: true)
+        }
+
+        // 4. Auto-reconnect automatically whenever the Mac wakes from sleep
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, !self.userStore.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                await self.connectAndSync()
+            }
         }
 
         // 4. Kick off live LEAP connection asynchronously (when configured)
@@ -1299,17 +1313,41 @@ final class AppState {
             },
             onStateChange: { [weak self] state in
                 Task { @MainActor [weak self] in
-                    self?.connectionState = state
+                    guard let self else { return }
+                    self.connectionState = state
+                    if case .error = state {
+                        self.scheduleAutoReconnect()
+                    }
                 }
             }
         )
 
         do {
             _ = try await client.connect()
+            reconnectTask?.cancel()
+            reconnectTask = nil
             await syncFromProcessor(forceAssignmentRefresh: false)
         } catch {
             self.connectionState = .error(error.localizedDescription)
             self.lastError = error.localizedDescription
+            self.scheduleAutoReconnect()
+        }
+    }
+
+    private func scheduleAutoReconnect() {
+        let hostTrimmed = userStore.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !hostTrimmed.isEmpty else { return }
+        guard reconnectTask == nil else { return }
+        reconnectTask = Task { @MainActor [weak self] in
+            defer { self?.reconnectTask = nil }
+            let delays: [UInt64] = [2, 4, 8, 15]
+            for sec in delays {
+                try? await Task.sleep(for: .seconds(sec))
+                guard !Task.isCancelled, let self else { return }
+                if self.connectionState.isConnected { return }
+                await self.connectAndSync()
+                if self.connectionState.isConnected { return }
+            }
         }
     }
 
@@ -1461,16 +1499,24 @@ final class AppState {
             if immediate || now.timeIntervalSince(lastSent) >= 0.055 {
                 lastDimSentAt[href] = now
                 dimThrottleTasks[href]?.cancel()
-                Task {
-                    try? await client.setZoneLevel(zoneHref: href, level: clamped, isDimmed: isDimmed)
+                Task { @MainActor [weak self] in
+                    do {
+                        try await client.setZoneLevel(zoneHref: href, level: clamped, isDimmed: isDimmed)
+                    } catch {
+                        self?.scheduleAutoReconnect()
+                    }
                 }
             } else {
                 dimThrottleTasks[href]?.cancel()
-                dimThrottleTasks[href] = Task {
+                dimThrottleTasks[href] = Task { @MainActor [weak self] in
                     try? await Task.sleep(for: .milliseconds(55))
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, let self else { return }
                     self.lastDimSentAt[href] = Date()
-                    try? await client.setZoneLevel(zoneHref: href, level: clamped, isDimmed: isDimmed)
+                    do {
+                        try await client.setZoneLevel(zoneHref: href, level: clamped, isDimmed: isDimmed)
+                    } catch {
+                        self.scheduleAutoReconnect()
+                    }
                 }
             }
         }
@@ -1831,10 +1877,45 @@ final class AppState {
     }
 
     func pressButtonLive(_ buttonHref: String) {
-        guard let client = leapClient else { return }
         handlePhysicalButtonPress(buttonHref: buttonHref)
-        Task {
-            try? await client.pressButton(buttonHref: buttonHref)
+        let label: String = {
+            if let btn = buttonByHref[buttonHref], let kp = keypadByHref[btn.deviceHref] {
+                return "\(displayName(for: kp)) · \(btn.displayLabel)"
+            }
+            return "Button"
+        }()
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if !self.connectionState.isConnected || self.leapClient == nil {
+                await self.connectAndSync()
+            }
+            guard let client = self.leapClient else {
+                self.lastError = "Not connected to RadioRA 3 processor"
+                return
+            }
+            do {
+                try await client.pressButton(buttonHref: buttonHref)
+                self.lastError = nil
+                self.statusBanner = "Pressed \(label)"
+                self.clearStatusBannerSoon()
+            } catch {
+                // Socket may have gone stale after sleep — auto-reconnect once and retry!
+                await self.connectAndSync()
+                if let freshClient = self.leapClient {
+                    do {
+                        try await freshClient.pressButton(buttonHref: buttonHref)
+                        self.lastError = nil
+                        self.statusBanner = "Pressed \(label)"
+                        self.clearStatusBannerSoon()
+                        return
+                    } catch {
+                        self.lastError = "Press failed: \(error.localizedDescription)"
+                    }
+                } else {
+                    self.lastError = "Press failed: \(error.localizedDescription)"
+                }
+            }
         }
     }
 
