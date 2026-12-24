@@ -539,6 +539,91 @@ final class AppState {
         let devices: [LutronKeypadDevice]
     }
 
+    enum WallboxDisplaySlot: Identifiable, Hashable {
+        case rf(LutronKeypadDevice)
+        case passive(PassiveWallboxSlot)
+
+        var id: String {
+            switch self {
+            case .rf(let d): return d.href
+            case .passive(let p): return "passive::\(p.id.uuidString)"
+            }
+        }
+    }
+
+    /// All non-RF passive slots (3-way companions & blank plates) sharing a physical wallplate with `devices`.
+    func passiveSlots(for devices: [LutronKeypadDevice]) -> [PassiveWallboxSlot] {
+        let hrefSet = Set(devices.map(\.href))
+        return userStore.passiveSlots
+            .filter { hrefSet.contains($0.anchorDeviceHref) }
+            .sorted { $0.slotIndex < $1.slotIndex }
+    }
+
+    /// Complete left-to-right physical slot list (RF devices + passive companions/blanks) for a wallbox.
+    func orderedWallboxSlots(for devices: [LutronKeypadDevice]) -> [WallboxDisplaySlot] {
+        var result: [WallboxDisplaySlot] = devices.map { .rf($0) }
+        for p in passiveSlots(for: devices) {
+            let idx = min(max(0, p.slotIndex), result.count)
+            result.insert(.passive(p), at: idx)
+        }
+        return result
+    }
+
+    /// All wired 3-way Maestro companions across the home that control `zoneHref`.
+    func wiredCompanions(forZone zoneHref: String) -> [(slot: PassiveWallboxSlot, anchor: LutronKeypadDevice)] {
+        userStore.passiveSlots.compactMap { slot in
+            guard slot.kind == .wiredCompanion,
+                  slot.targetZoneHref == zoneHref,
+                  let anchor = keypadByHref[slot.anchorDeviceHref] else { return nil }
+            return (slot, anchor)
+        }
+    }
+
+    func addPassiveSlot(
+        to anchorHref: String,
+        kind: PassiveSlotKind,
+        label: String,
+        targetZoneHref: String? = nil,
+        slotIndex: Int? = nil
+    ) {
+        let sibs = keypadByHref[anchorHref].map { wallboxSiblings(for: $0) } ?? []
+        let totalExisting = orderedWallboxSlots(for: sibs).count
+        let idx = slotIndex ?? totalExisting
+        let cleanLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalLabel = cleanLabel.isEmpty ? (kind == .blankPlate ? "Blank" : "3-Way Companion") : cleanLabel
+        let slot = PassiveWallboxSlot(
+            anchorDeviceHref: anchorHref,
+            slotIndex: idx,
+            kind: kind,
+            label: finalLabel,
+            targetZoneHref: kind == .wiredCompanion ? targetZoneHref : nil
+        )
+        userStore.passiveSlots.append(slot)
+        saveUserStore()
+        statusBanner = "Added \(kind.rawValue) to wallbox"
+        clearStatusBannerSoon()
+    }
+
+    func updatePassiveSlot(_ updated: PassiveWallboxSlot) {
+        guard let idx = userStore.passiveSlots.firstIndex(where: { $0.id == updated.id }) else { return }
+        userStore.passiveSlots[idx] = updated
+        saveUserStore()
+    }
+
+    func removePassiveSlot(_ id: UUID) {
+        userStore.passiveSlots.removeAll { $0.id == id }
+        saveUserStore()
+    }
+
+    func movePassiveSlot(_ id: UUID, delta: Int, in devices: [LutronKeypadDevice]) {
+        guard let idx = userStore.passiveSlots.firstIndex(where: { $0.id == id }) else { return }
+        let total = max(1, orderedWallboxSlots(for: devices).count)
+        let current = userStore.passiveSlots[idx].slotIndex
+        let next = min(max(0, current + delta), total - 1)
+        userStore.passiveSlots[idx].slotIndex = next
+        saveUserStore()
+    }
+
     /// Physical wallboxes inside a room (deduplicated so multi-gang boxes show as one clean row).
     func wallboxGroups(inRoom roomId: String) -> [RoomWallboxGroup] {
         let roomControls = allWallControls.filter { self.roomId(for: $0) == roomId && ($0.isPhantom == false || showPhantomKeypads) }
@@ -4241,9 +4326,15 @@ final class AppState {
         let room = roomName(for: zone)
         let roleBadge = zone.isSwitched ? "Switched Load" : "Dimmed Load"
 
-        // 1. Physical hardwired dimmer/switch carrying electricity to THIS specific circuit
+        // 1. Physical hardwired dimmer/switch carrying electricity to THIS specific circuit (RF + wired 3-way companions!)
         let directHardwired = allWallControls.filter { $0.localZoneHrefs.contains(zoneHref) }
+        let directCompanions = wiredCompanions(forZone: zoneHref)
         var hardwiredPairs: [(String, String, Bool)] = directHardwired.map { ($0.href, zoneHref, true) }
+        for comp in directCompanions {
+            if !hardwiredPairs.contains(where: { $0.0 == comp.anchor.href && $0.1 == zoneHref }) {
+                hardwiredPairs.append((comp.anchor.href, zoneHref, true))
+            }
+        }
 
         let linkedGroup = linkedLightGroup(for: zoneHref)
         let siblingZoneHrefs = linkedGroup?.zoneHrefs.filter { $0 != zoneHref } ?? []
@@ -4251,13 +4342,24 @@ final class AppState {
             for ctrl in allWallControls where ctrl.localZoneHrefs.contains(sibHref) {
                 hardwiredPairs.append((ctrl.href, sibHref, false))
             }
+            for comp in wiredCompanions(forZone: sibHref) {
+                hardwiredPairs.append((comp.anchor.href, sibHref, false))
+            }
         }
 
         let electricityLine: String
-        if !directHardwired.isEmpty {
-            let names = directHardwired.map { "\(roomName(for: $0)) · \(displayName(for: $0))" }.joined(separator: ", ")
-            let suffix = directHardwired.allSatisfy({ $0.isPrimaryKeypad }) ? " (hybrid keypad local load)" : " (physical hardwired load)"
-            electricityLine = "Wired to \(names)\(suffix)"
+        if !directHardwired.isEmpty || !directCompanions.isEmpty {
+            var parts: [String] = []
+            if !directHardwired.isEmpty {
+                let names = directHardwired.map { "\(roomName(for: $0)) · \(displayName(for: $0))" }.joined(separator: ", ")
+                let suffix = directHardwired.allSatisfy({ $0.isPrimaryKeypad }) ? " (hybrid keypad)" : " (hardwired)"
+                parts.append("Wired to \(names)\(suffix)")
+            }
+            if !directCompanions.isEmpty {
+                let cNames = directCompanions.map { "\(roomName(for: $0.anchor)) · \($0.slot.label)" }.joined(separator: ", ")
+                parts.append("3-way companion in \(cNames)")
+            }
+            electricityLine = parts.joined(separator: " + ")
         } else {
             electricityLine = "Remote / panel-wired circuit (no local wall dimmer mapped)"
         }
@@ -4353,16 +4455,42 @@ final class AppState {
             roleColor = "cyan"
         }
 
-        // 1. Physical electrical load
-        let hardwiredPairs: [(String, String, Bool)] = kp.localZoneHrefs.map { (kp.href, $0, true) }
+        // 1. Physical electrical load (includes sibling slots + wired 3-way companions in the same wallbox!)
+        let sibs = wallboxSiblings(for: kp)
+        let boxPassives = passiveSlots(for: sibs)
+        var hardwiredPairs: [(String, String, Bool)] = []
+        var seenHwZones = Set<String>()
+        for dev in sibs {
+            for zh in dev.localZoneHrefs where seenHwZones.insert(zh).inserted {
+                hardwiredPairs.append((kp.href, zh, true))
+            }
+        }
+        for p in boxPassives where p.kind == .wiredCompanion {
+            if let tz = p.targetZoneHref, seenHwZones.insert(tz).inserted {
+                hardwiredPairs.append((kp.href, tz, true))
+            }
+        }
+
         let electricityLine: String
-        if !kp.localZoneHrefs.isEmpty {
-            let zDesc = kp.localZoneHrefs.compactMap { zh -> String? in
-                guard let z = zoneByHref[zh] else { return nil }
-                let lv = zoneLevels[zh] ?? 0
-                return "\(z.name) (\(z.isSwitched ? (lv > 0 ? "On" : "Off") : "\(lv)%"))"
-            }.joined(separator: ", ")
-            electricityLine = "Directly powers \(zDesc) via wall wiring"
+        let companionZones = boxPassives.compactMap { p -> String? in
+            guard p.kind == .wiredCompanion, let tz = p.targetZoneHref, let z = zoneByHref[tz] else { return nil }
+            return "\(roomName(for: z)) · \(z.name) (3-way)"
+        }
+        let allDirectZones = sibs.flatMap(\.localZoneHrefs)
+        if !allDirectZones.isEmpty || !companionZones.isEmpty {
+            var parts: [String] = []
+            if !allDirectZones.isEmpty {
+                let zDesc = allDirectZones.compactMap { zh -> String? in
+                    guard let z = zoneByHref[zh] else { return nil }
+                    let lv = zoneLevels[zh] ?? 0
+                    return "\(z.name) (\(z.isSwitched ? (lv > 0 ? "On" : "Off") : "\(lv)%"))"
+                }.joined(separator: ", ")
+                parts.append("Directly powers \(zDesc)")
+            }
+            if !companionZones.isEmpty {
+                parts.append("Wired companion: \(companionZones.joined(separator: ", "))")
+            }
+            electricityLine = parts.joined(separator: " · ")
         } else if isSensor {
             let bat = sensorBattery[kp.href]
             electricityLine = "Wireless ceiling/wall occupancy sensor" + (bat.map { " · Battery: \($0)" } ?? "")

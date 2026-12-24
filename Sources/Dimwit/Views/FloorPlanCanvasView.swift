@@ -315,12 +315,13 @@ struct FloorPlanCanvasView: View {
                     }()
                     let titleLabel = gangDevs.count > 1 ? appState.gangDisplayName(for: gangDevs) : appState.displayName(for: keypad)
                     let isHiddenBank = appState.isHiddenWallbox(gangDevs)
+                    let wallboxDisplaySlots = appState.orderedWallboxSlots(for: gangDevs)
                     let isWbInFocusedRoom = appState.isWallboxInFocusedRoom(gangDevs)
                     let dimmedWbByRoomFocus = appState.focusedRoomId != nil && !isWbInFocusedRoom && !isGangSelected && !isGangHighlighted && !isGangPulsing && !isGangHovered
 
                     KeypadPinView(
                         keypad: keypad,
-                        gangDevices: gangDevs,
+                        displaySlots: wallboxDisplaySlots,
                         displayTitle: titleLabel,
                         isOccupiedSensor: keypad.isOccupancySensor && appState.isOccupied(keypad),
                         isHiddenBank: isHiddenBank,
@@ -1334,11 +1335,22 @@ struct FloorPlanCanvasView: View {
                 for ctrl in appState.allWallControls where ctrl.localZoneHrefs.contains(zh) {
                     pairs.append((ctrl.href, zh))
                 }
+                for comp in appState.wiredCompanions(forZone: zh) {
+                    pairs.append((comp.anchor.href, zh))
+                }
             }
         case .keypad(let devHref):
             if let kp = appState.keypadByHref[devHref] {
-                for zh in kp.localZoneHrefs {
-                    pairs.append((kp.href, zh))
+                let sibs = appState.wallboxSiblings(for: kp)
+                for dev in sibs {
+                    for zh in dev.localZoneHrefs {
+                        pairs.append((kp.href, zh))
+                    }
+                }
+                for p in appState.passiveSlots(for: sibs) where p.kind == .wiredCompanion {
+                    if let tz = p.targetZoneHref {
+                        pairs.append((kp.href, tz))
+                    }
                 }
             }
         default:
@@ -1392,7 +1404,7 @@ struct FloorPlanCanvasView: View {
         }
     }
 
-    /// Draws hardwired local-load lines (Wallbox/Dimmer -> LocalZone fixtures) when Wiring overlay is toggled ON.
+    /// Draws hardwired local-load lines (Wallbox/Dimmer & 3-Way Companions -> LocalZone fixtures) when Wiring overlay is toggled ON.
     private func drawHardwiredCircuits(in ctx: inout GraphicsContext, t: PlanTransform) {
         for ctrl in appState.allWallControls where !ctrl.localZoneHrefs.isEmpty {
             guard let pin = appState.userStore.keypadPins[ctrl.href] else { continue }
@@ -1409,6 +1421,23 @@ struct FloorPlanCanvasView: View {
                         style: StrokeStyle(lineWidth: 1.6, lineCap: .round)
                     )
                 }
+            }
+        }
+        // Wired 3-Way Companion traveler wires (subtle dashed green!)
+        for slot in appState.userStore.passiveSlots where slot.kind == .wiredCompanion {
+            guard let zHref = slot.targetZoneHref,
+                  let pin = appState.userStore.keypadPins[slot.anchorDeviceHref] else { continue }
+            let srcPt = t.toScreen(pin.point)
+            for fx in appState.fixtures(for: zHref) {
+                let dstPt = t.toScreen(fx.midpoint)
+                var path = Path()
+                path.move(to: srcPt)
+                path.addLine(to: dstPt)
+                ctx.stroke(
+                    path,
+                    with: .color(Color.green.opacity(0.55)),
+                    style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [5, 3])
+                )
             }
         }
     }
@@ -2123,7 +2152,7 @@ private struct PaintZoneFloatingBar: View {
 
 private struct KeypadPinView: View {
     let keypad: LutronKeypadDevice
-    let gangDevices: [LutronKeypadDevice]
+    let displaySlots: [AppState.WallboxDisplaySlot]
     let displayTitle: String
     var isOccupiedSensor: Bool = false
     var isHiddenBank: Bool = false
@@ -2144,7 +2173,7 @@ private struct KeypadPinView: View {
 
     @State private var dragOffset: CGSize = .zero
 
-    private var gangCount: Int { gangDevices.count }
+    private var gangCount: Int { displaySlots.count }
 
     var body: some View {
         let isSensor = keypad.isOccupancySensor
@@ -2202,11 +2231,21 @@ private struct KeypadPinView: View {
                         let padH: CGFloat = isActive ? 4 : 3
                         let padV: CGFloat = isActive ? 3.5 : 2.5
                         HStack(spacing: isActive ? 2.5 : 1.8) {
-                            ForEach(gangDevices) { dev in
-                                let isKpSlot = dev.isPrimaryKeypad && !dev.isOccupancySensor
-                                let slotFill: Color = isSelected
-                                    ? Color.black.opacity(0.65)
-                                    : (isKpSlot ? Color.cyan.opacity(isActive ? 0.85 : 0.65) : Color.green.opacity(isActive ? 0.85 : 0.60))
+                            ForEach(displaySlots) { slot in
+                                let slotFill: Color = {
+                                    switch slot {
+                                    case .rf(let dev):
+                                        let isKpSlot = dev.isPrimaryKeypad && !dev.isOccupancySensor
+                                        return isSelected
+                                            ? Color.black.opacity(0.65)
+                                            : (isKpSlot ? Color.cyan.opacity(isActive ? 0.85 : 0.65) : Color.green.opacity(isActive ? 0.85 : 0.60))
+                                    case .passive(let p):
+                                        if p.kind == .wiredCompanion {
+                                            return isSelected ? Color.black.opacity(0.45) : Color.green.opacity(isActive ? 0.50 : 0.35)
+                                        }
+                                        return Color.white.opacity(isActive ? 0.20 : 0.14)
+                                    }
+                                }()
                                 RoundedRectangle(cornerRadius: 1.4)
                                     .fill(slotFill)
                                     .frame(width: slotW, height: slotH)

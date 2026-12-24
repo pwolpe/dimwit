@@ -306,6 +306,43 @@ struct CustomWallboxGroup: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// Non-RF physical slots sharing a Claro wallplate with Lutron RA3 devices
+/// (e.g. a wired 3-way Maestro Companion RD-RD or a blank Claro filler plate).
+enum PassiveSlotKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case wiredCompanion = "Wired 3-Way Companion"
+    case blankPlate = "Blank Plate"
+
+    var id: String { rawValue }
+}
+
+struct PassiveWallboxSlot: Codable, Identifiable, Hashable, Sendable {
+    var id: UUID
+    var anchorDeviceHref: String     // Any RF device href in the same physical wallbox
+    var slotIndex: Int               // 0-based left-to-right position in the wallplate
+    var kind: PassiveSlotKind
+    var label: String
+    var targetZoneHref: String?      // For wiredCompanion: which RA3 load it controls via 3-way traveler wire
+    var notes: String
+
+    init(
+        id: UUID = UUID(),
+        anchorDeviceHref: String,
+        slotIndex: Int,
+        kind: PassiveSlotKind,
+        label: String = "",
+        targetZoneHref: String? = nil,
+        notes: String = ""
+    ) {
+        self.id = id
+        self.anchorDeviceHref = anchorDeviceHref
+        self.slotIndex = slotIndex
+        self.kind = kind
+        self.label = label
+        self.targetZoneHref = targetZoneHref
+        self.notes = notes
+    }
+}
+
 /// User-authored Dimwit configuration persisted locally in ~/Library/Application Support/Dimwit.
 struct DimwitUserStore: Codable, Sendable {
     var host: String = ""
@@ -333,6 +370,7 @@ struct DimwitUserStore: Codable, Sendable {
     var customWallboxGroups: [CustomWallboxGroup] = []      // User-grouped multi-gang wallboxes
     var ungroupedDeviceHrefs: [String] = []                 // RA3 station devices manually split into standalone
     var hiddenControlHrefs: [String] = []                   // Concealed load banks (inside pantry / closet / behind art)
+    var passiveSlots: [PassiveWallboxSlot] = []             // Non-RF physical slots (3-way companions & blank plates)
 
     enum CodingKeys: String, CodingKey {
         case host, certsDirectory, behaviors, pointers, mirrorGroups, linkedLightGroups
@@ -341,7 +379,7 @@ struct DimwitUserStore: Codable, Sendable {
         case customRooms, hiddenAreaHrefs, zoneRoomOverrides, keypadRoomOverrides
         case deviceFinishes, buttonEngravings, floorPlanRoomLinks, zoneMinLevels
         case lastPhotoFolderPath, resolvedPhotoFiles
-        case customWallboxGroups, ungroupedDeviceHrefs, hiddenControlHrefs
+        case customWallboxGroups, ungroupedDeviceHrefs, hiddenControlHrefs, passiveSlots
     }
 
     init() {}
@@ -373,6 +411,7 @@ struct DimwitUserStore: Codable, Sendable {
         customWallboxGroups = try c.decodeIfPresent([CustomWallboxGroup].self, forKey: .customWallboxGroups) ?? []
         ungroupedDeviceHrefs = try c.decodeIfPresent([String].self, forKey: .ungroupedDeviceHrefs) ?? []
         hiddenControlHrefs = try c.decodeIfPresent([String].self, forKey: .hiddenControlHrefs) ?? []
+        passiveSlots = try c.decodeIfPresent([PassiveWallboxSlot].self, forKey: .passiveSlots) ?? []
     }
 }
 

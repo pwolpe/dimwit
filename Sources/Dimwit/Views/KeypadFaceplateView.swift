@@ -1104,6 +1104,11 @@ struct MultiGangWallplateView: View {
     let selectedHref: String
 
     @State private var dropTargetHref: String?
+    @State private var selectedPassiveId: UUID?
+
+    private var slots: [AppState.WallboxDisplaySlot] {
+        appState.orderedWallboxSlots(for: devices)
+    }
 
     /// Shared outer Claro wallplate finish (uses the first hardwired/non-Pico device's finish so a
     /// Gray wallplate can hold Gray Maestros AND a White/Gray Pico cleanly, just like real life!).
@@ -1117,7 +1122,7 @@ struct MultiGangWallplateView: View {
 
     /// Auto-scales exact Lutron Claro multi-gang physical inches to fit cleanly in the Inspector width (~352 pt).
     private var ptPerInch: CGFloat {
-        let n = max(1, devices.count)
+        let n = max(1, slots.count)
         let totalInches = 1.63 + 1.31 * CGFloat(n) + 0.50 * CGFloat(max(0, n - 1))
         let maxW: CGFloat = 352
         return min(50.0, maxW / totalInches)
@@ -1128,10 +1133,12 @@ struct MultiGangWallplateView: View {
     private var sidePad: CGFloat { 0.815 * ptPerInch }
 
     var body: some View {
-        let plateW = sidePad * 2 + (1.31 * ptPerInch) * CGFloat(devices.count) + gangGap * CGFloat(max(0, devices.count - 1))
+        let count = max(1, slots.count)
+        let plateW = sidePad * 2 + (1.31 * ptPerInch) * CGFloat(count) + gangGap * CGFloat(max(0, count - 1))
+        let selectedPassive = appState.passiveSlots(for: devices).first { $0.id == selectedPassiveId }
 
         VStack(spacing: 8) {
-            // Physical Claro Multi-Gang Wallplate
+            // Physical Claro Multi-Gang Wallplate (RF devices + wired 3-way companions + blank plates!)
             ZStack {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(finish.plateBackground)
@@ -1143,8 +1150,13 @@ struct MultiGangWallplateView: View {
                     .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
 
                 HStack(spacing: gangGap) {
-                    ForEach(devices) { dev in
-                        gangSlotView(dev)
+                    ForEach(slots) { slot in
+                        switch slot {
+                        case .rf(let dev):
+                            gangSlotView(dev)
+                        case .passive(let pSlot):
+                            passiveSlotView(pSlot)
+                        }
                     }
                 }
 
@@ -1161,19 +1173,239 @@ struct MultiGangWallplateView: View {
                 .allowsHitTesting(false)
             }
 
-            // Compact draggable slot labels right underneath (aligned with each gang!)
+            // Compact slot captions right underneath (aligned with each gang!)
             HStack(spacing: 5) {
-                ForEach(Array(devices.enumerated()), id: \.element.href) { idx, dev in
-                    slotCaptionChip(dev, index: idx)
+                ForEach(Array(slots.enumerated()), id: \.element.id) { idx, slot in
+                    switch slot {
+                    case .rf(let dev):
+                        slotCaptionChip(dev, index: idx)
+                    case .passive(let pSlot):
+                        passiveCaptionChip(pSlot, index: idx)
+                    }
                 }
             }
             .frame(maxWidth: max(plateW, 280))
 
-            Text("Click any switch or button to inspect · Drag slots to match your wall")
-                .font(.system(size: 9.5))
-                .foregroundStyle(.tertiary)
+            // Inline editor when a passive slot (3-way companion or blank plate) is clicked!
+            if let p = selectedPassive {
+                passiveSlotEditorCard(p)
+            } else {
+                Text("Click any switch or slot to inspect · Drag RF slots to match your wall")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.tertiary)
+            }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private func passiveSlotView(_ slot: PassiveWallboxSlot) -> some View {
+        let w = 1.31 * ptPerInch
+        let h = 2.63 * ptPerInch
+        let isSelected = selectedPassiveId == slot.id
+        let isCompanion = slot.kind == .wiredCompanion
+        let ringColor: Color = isSelected ? (isCompanion ? .green : .amberAccent) : .clear
+
+        ZStack {
+            if isCompanion {
+                // Authentic Lutron Maestro RD-RD Wired Companion Dimmer (paddle + rocker, NO LED dots!)
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(finish.insertBackground)
+                    .frame(width: w, height: h)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .stroke(finish.bezelGroove, lineWidth: 0.9)
+                    )
+
+                // Recessed paddle + slim right-side raise/lower rocker (no LED holes on left!)
+                HStack(spacing: max(1.5, w * 0.04)) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(finish.buttonFill)
+                        .frame(width: w * 0.64, height: h * 0.80)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .stroke(finish.bezelGroove, lineWidth: 0.7)
+                        )
+                        .overlay(alignment: .bottom) {
+                            Text("3-WAY")
+                                .font(.system(size: max(5.5, ptPerInch * 0.13), weight: .bold, design: .rounded))
+                                .foregroundStyle(finish.isLightSurface ? Color.black.opacity(0.32) : Color.white.opacity(0.38))
+                                .padding(.bottom, max(3, h * 0.05))
+                        }
+
+                    // Slim Maestro raise/lower rocker bar on right
+                    VStack(spacing: 1) {
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(finish.buttonFill)
+                            .overlay(RoundedRectangle(cornerRadius: 1).stroke(finish.bezelGroove, lineWidth: 0.6))
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(finish.buttonFill)
+                            .overlay(RoundedRectangle(cornerRadius: 1).stroke(finish.bezelGroove, lineWidth: 0.6))
+                    }
+                    .frame(width: max(3.5, w * 0.13), height: h * 0.42)
+                }
+            } else {
+                // Authentic Lutron Claro Blank Plate Insert
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(finish.buttonFill)
+                    .frame(width: w, height: h)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .stroke(finish.bezelGroove, lineWidth: 1.0)
+                    )
+                    .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .stroke(ringColor, lineWidth: isSelected ? 2.0 : 0)
+                .padding(-2.5)
+                .allowsHitTesting(false)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            selectedPassiveId = (selectedPassiveId == slot.id) ? nil : slot.id
+        }
+        .help(isCompanion ? "Wired 3-Way Maestro Companion (RD-RD) · Click to edit wired load or position" : "Blank Claro Filler Plate · Click to edit label or position")
+    }
+
+    @ViewBuilder
+    private func passiveCaptionChip(_ slot: PassiveWallboxSlot, index: Int) -> some View {
+        let isSelected = selectedPassiveId == slot.id
+        let isCompanion = slot.kind == .wiredCompanion
+        let accent: Color = isCompanion ? .green : .secondary
+        let caption: String = {
+            if isCompanion, let tz = slot.targetZoneHref, let z = appState.zoneByHref[tz] {
+                return slot.label.isEmpty ? z.name : slot.label
+            }
+            return slot.label.isEmpty ? (isCompanion ? "3-Way" : "Blank") : slot.label
+        }()
+        let bgColor: Color = isSelected ? (isCompanion ? Color.green.opacity(0.22) : Color.white.opacity(0.14)) : Color.white.opacity(0.035)
+        let strokeColor: Color = isSelected ? accent : Color.white.opacity(0.08)
+
+        HStack(spacing: 3) {
+            Image(systemName: isCompanion ? "bolt.horizontal.fill" : "rectangle.dashed")
+                .font(.system(size: 7.5))
+                .foregroundStyle(isCompanion ? Color.green.opacity(0.85) : Color.secondary)
+            Text(caption)
+                .font(.system(size: 9.5, weight: isSelected ? .bold : .medium))
+                .foregroundStyle(isCompanion ? Color.primary : Color.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 4)
+        .background(bgColor, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(strokeColor, style: isCompanion ? StrokeStyle(lineWidth: 1, dash: [3, 2]) : StrokeStyle(lineWidth: 1))
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            selectedPassiveId = (selectedPassiveId == slot.id) ? nil : slot.id
+        }
+        .help("Slot \(index + 1): \(slot.kind.rawValue) (\(caption)) · Click to edit")
+    }
+
+    @ViewBuilder
+    private func passiveSlotEditorCard(_ slot: PassiveWallboxSlot) -> some View {
+        let isCompanion = slot.kind == .wiredCompanion
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: isCompanion ? "bolt.horizontal.fill" : "rectangle.dashed")
+                    .font(.caption)
+                    .foregroundStyle(isCompanion ? .green : .secondary)
+                Text(slot.kind.rawValue)
+                    .font(.caption.bold())
+                Spacer()
+                Button {
+                    appState.movePassiveSlot(slot.id, delta: -1, in: devices)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.caption2.bold())
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(slot.slotIndex <= 0)
+                .help("Move slot left")
+
+                Button {
+                    appState.movePassiveSlot(slot.id, delta: 1, in: devices)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.bold())
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(slot.slotIndex >= slots.count - 1)
+                .help("Move slot right")
+
+                Button(role: .destructive) {
+                    selectedPassiveId = nil
+                    appState.removePassiveSlot(slot.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.caption2)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .help("Remove passive slot")
+            }
+
+            HStack(spacing: 6) {
+                Text("Label:")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                TextField("e.g. Entry or Blank", text: Binding(
+                    get: { slot.label },
+                    set: { newVal in
+                        var copy = slot
+                        copy.label = newVal
+                        appState.updatePassiveSlot(copy)
+                    }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.small)
+                .font(.caption)
+            }
+
+            if isCompanion {
+                HStack(spacing: 6) {
+                    Text("Wired to:")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: Binding(
+                        get: { slot.targetZoneHref ?? "" },
+                        set: { newHref in
+                            var copy = slot
+                            copy.targetZoneHref = newHref.isEmpty ? nil : newHref
+                            appState.updatePassiveSlot(copy)
+                        }
+                    )) {
+                        Text("Unassigned").tag("")
+                        ForEach(appState.zones) { z in
+                            Text("\(appState.roomName(for: z)) · \(z.name)").tag(z.href)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+
+                    if let tz = slot.targetZoneHref, appState.zoneByHref[tz] != nil {
+                        Button {
+                            appState.selection = .zone(appState.primaryZoneHref(for: tz))
+                        } label: {
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open wired load in Inspector")
+                    }
+                }
+            }
+        }
+        .padding(8)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(isCompanion ? Color.green.opacity(0.35) : Color.white.opacity(0.12), lineWidth: 1))
     }
 
     @ViewBuilder
@@ -1241,6 +1473,7 @@ struct MultiGangWallplateView: View {
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(strokeColor, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture {
+            selectedPassiveId = nil
             appState.selection = .keypad(dev.href)
             appState.selectedButtonHref = dev.programmedButtons.first?.href
         }

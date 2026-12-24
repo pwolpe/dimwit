@@ -617,10 +617,14 @@ private struct ZoneInspectorView: View {
                     }
                 }
 
-                // Hardwired Local Wall Dimmer(s) / Hybrid Keypad(s)
-                if !hardwiredControls.isEmpty {
+                // Hardwired Local Wall Dimmer(s), Hybrid Keypad(s) & Wired 3-Way Companions
+                let companionMatches: [(slot: PassiveWallboxSlot, anchor: LutronKeypadDevice)] = {
+                    let memberHrefs = group?.zoneHrefs ?? [zone.href]
+                    return memberHrefs.flatMap { appState.wiredCompanions(forZone: $0) }
+                }()
+                if !hardwiredControls.isEmpty || !companionMatches.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(hardwiredControls.count > 1 ? "Hardwired Dimmers" : "Hardwired Dimmer")
+                        Text((hardwiredControls.count + companionMatches.count) > 1 ? "Hardwired Controls" : "Hardwired Dimmer")
                             .font(.headline)
                         ForEach(hardwiredControls) { ctrl in
                             Button {
@@ -647,6 +651,45 @@ private struct ZoneInspectorView: View {
                                 .padding(8)
                                 .background(Color.green.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
                                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.green.opacity(0.28), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        ForEach(companionMatches, id: \.slot.id) { match in
+                            Button {
+                                appState.selection = .keypad(match.anchor.href)
+                                appState.selectedButtonHref = nil
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "bolt.horizontal.fill")
+                                        .foregroundStyle(.green.opacity(0.85))
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        HStack(spacing: 5) {
+                                            Text(match.slot.label.isEmpty ? "Wired Companion" : match.slot.label)
+                                                .font(.callout.weight(.medium))
+                                                .foregroundStyle(.primary)
+                                            Text("3-Way Companion")
+                                                .font(.system(size: 9, weight: .semibold))
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(Color.green.opacity(0.18), in: Capsule())
+                                                .foregroundStyle(.green)
+                                        }
+                                        Text("\(appState.roomName(for: match.anchor)) · \(appState.displayName(for: match.anchor)) wallbox")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(8)
+                                .background(Color.green.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(Color.green.opacity(0.28), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                )
                             }
                             .buttonStyle(.plain)
                         }
@@ -1043,11 +1086,29 @@ private struct KeypadInspectorView: View {
                     }
 
                     let gangCandidates = appState.gangCandidates(for: keypad)
-                    if siblings.count == 1 && !gangCandidates.isEmpty {
+                    let wallboxSlots = appState.orderedWallboxSlots(for: siblings)
+                    if wallboxSlots.count == 1 && !keypad.isOccupancySensor {
                         Menu {
-                            ForEach(gangCandidates) { other in
-                                Button("\(appState.displayName(for: other))") {
-                                    appState.groupIntoWallbox(deviceHref: keypad.href, partnerHref: other.href)
+                            if !gangCandidates.isEmpty {
+                                Section("Group with RF Switch in Room") {
+                                    ForEach(gangCandidates) { other in
+                                        Button("\(appState.displayName(for: other))") {
+                                            appState.groupIntoWallbox(deviceHref: keypad.href, partnerHref: other.href)
+                                        }
+                                    }
+                                }
+                                Divider()
+                            }
+                            Section("Add Passive Wallbox Slot") {
+                                Button {
+                                    appState.addPassiveSlot(to: keypad.href, kind: .wiredCompanion, label: "3-Way Companion")
+                                } label: {
+                                    Label("Add Wired 3-Way Companion (RD-RD)", systemImage: "bolt.horizontal.fill")
+                                }
+                                Button {
+                                    appState.addPassiveSlot(to: keypad.href, kind: .blankPlate, label: "Blank")
+                                } label: {
+                                    Label("Add Blank Claro Plate Slot", systemImage: "rectangle.dashed")
                                 }
                             }
                         } label: {
@@ -1055,7 +1116,7 @@ private struct KeypadInspectorView: View {
                                 .font(.caption.weight(.medium))
                         }
                         .controlSize(.regular)
-                        .help("Group with another switch or keypad in the same physical wallbox")
+                        .help("Group with another switch, wired 3-way companion, or blank plate in the same wallbox")
                     }
 
                     if appState.isHiddenControl(keypad.href) {
@@ -1074,13 +1135,14 @@ private struct KeypadInspectorView: View {
                     Spacer(minLength: 0)
                 }
 
-                // 2. Visual Multi-Gang Wallbox (true-to-scale Claro wallplate with drag-and-drop reordering!)
-                if siblings.count > 1 {
+                // 2. Visual Multi-Gang Wallbox (true-to-scale Claro wallplate with RF + 3-way companions + blanks!)
+                let allSlots = appState.orderedWallboxSlots(for: siblings)
+                if allSlots.count > 1 {
                     let moreCandidates = appState.gangCandidates(for: keypad)
                     let wallFinish = appState.finish(for: keypad.href)
                     VStack(alignment: .leading, spacing: 9) {
                         HStack(spacing: 6) {
-                            Text("\(siblings.count)-GANG WALLBOX")
+                            Text("\(allSlots.count)-GANG WALLBOX")
                                 .font(.system(size: 9.5, weight: .bold, design: .rounded))
                                 .foregroundStyle(.cyan)
 
@@ -1107,29 +1169,46 @@ private struct KeypadInspectorView: View {
                                 }
                             }
 
-                            if !moreCandidates.isEmpty {
-                                Menu {
-                                    ForEach(moreCandidates) { other in
-                                        Button("Add \(appState.displayName(for: other))") {
-                                            appState.groupIntoWallbox(deviceHref: keypad.href, partnerHref: other.href)
+                            Menu {
+                                if !moreCandidates.isEmpty {
+                                    Section("Add RF Switch in Room") {
+                                        ForEach(moreCandidates) { other in
+                                            Button("Add \(appState.displayName(for: other))") {
+                                                appState.groupIntoWallbox(deviceHref: keypad.href, partnerHref: other.href)
+                                            }
                                         }
                                     }
-                                } label: {
-                                    Image(systemName: "plus.circle")
-                                        .font(.caption)
+                                    Divider()
                                 }
-                                .menuStyle(.borderlessButton)
-                                .fixedSize()
-                                .help("Add another switch in this room to this multi-gang wallbox")
+                                Section("Add Passive Slot") {
+                                    Button {
+                                        appState.addPassiveSlot(to: keypad.href, kind: .wiredCompanion, label: "3-Way Companion")
+                                    } label: {
+                                        Label("Add Wired 3-Way Companion (RD-RD)", systemImage: "bolt.horizontal.fill")
+                                    }
+                                    Button {
+                                        appState.addPassiveSlot(to: keypad.href, kind: .blankPlate, label: "Blank")
+                                    } label: {
+                                        Label("Add Blank Claro Plate Slot", systemImage: "rectangle.dashed")
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "plus.circle")
+                                    .font(.caption)
                             }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                            .help("Add an RF switch, wired 3-way companion, or blank slot to this wallbox")
 
-                            Button("Ungroup") {
-                                appState.ungroupFromWallbox(deviceHref: keypad.href)
+                            if siblings.count > 1 {
+                                Button("Ungroup") {
+                                    appState.ungroupFromWallbox(deviceHref: keypad.href)
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .help("Split this RF device out of the multi-gang wallbox")
                             }
-                            .buttonStyle(.borderless)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .help("Split this device out of the multi-gang wallbox")
                         }
 
                         MultiGangWallplateView(devices: siblings, selectedHref: keypad.href)
@@ -3646,9 +3725,16 @@ private struct RoomWallboxRow: View {
                             .lineLimit(1)
                     }
 
-                    if isMulti {
-                        let slotSummary = devices.map { appState.displayName(for: $0) }.joined(separator: " · ")
-                        Text("\(devices.count)-gang · \(slotSummary)")
+                    let allSlots = appState.orderedWallboxSlots(for: devices)
+                    if allSlots.count > 1 {
+                        let slotSummary = allSlots.map { slot -> String in
+                            switch slot {
+                            case .rf(let d): return appState.displayName(for: d)
+                            case .passive(let p):
+                                return p.label.isEmpty ? (p.kind == .wiredCompanion ? "3-Way" : "Blank") : p.label
+                            }
+                        }.joined(separator: " · ")
+                        Text("\(allSlots.count)-gang · \(slotSummary)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
