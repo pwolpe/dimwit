@@ -1,0 +1,25 @@
+# Build artifacts & macOS bundles
+.build/
+.swiftpm/
+DerivedData/
+*.app/
+*.dSYM/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+
+# Personal / local Lutron processor data & credentials (NEVER commit)
+certs/
+*.p12
+*.pem
+*.crt
+*.key
+*.cer
+floorplan.json
+user_store.json
+system_cache.json
+assignments_cache.json
+gemini_api_key.txt
+.env
+.env.*
+media/

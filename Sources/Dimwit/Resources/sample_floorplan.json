@@ -1,0 +1,82 @@
+{
+  "name": "Sample Home",
+  "address": "",
+  "unit": "Sample Floor Plan",
+  "ceilingHeight": 9.5,
+  "bounds": {
+    "minX": 0,
+    "maxX": 42,
+    "minY": 0,
+    "maxY": 32
+  },
+  "rooms": [
+    {
+      "id": "entry",
+      "name": "Entry",
+      "shortName": "ENTRY",
+      "category": "circulation",
+      "polygon": [[0, 0], [10, 0], [10, 12], [0, 12]],
+      "labelPoint": [5, 6]
+    },
+    {
+      "id": "living-room",
+      "name": "Living Room",
+      "shortName": "LIVING",
+      "category": "living",
+      "polygon": [[10, 0], [30, 0], [30, 18], [10, 18]],
+      "labelPoint": [20, 9]
+    },
+    {
+      "id": "kitchen",
+      "name": "Kitchen",
+      "shortName": "KITCHEN",
+      "category": "living",
+      "polygon": [[30, 0], [42, 0], [42, 18], [30, 18]],
+      "labelPoint": [36, 9]
+    },
+    {
+      "id": "hallway",
+      "name": "Hallway",
+      "shortName": "HALL",
+      "category": "circulation",
+      "polygon": [[0, 12], [10, 12], [10, 20], [0, 20]],
+      "labelPoint": [5, 16]
+    },
+    {
+      "id": "primary-bedroom",
+      "name": "Primary Bedroom",
+      "shortName": "BEDROOM 1",
+      "category": "bedroom",
+      "polygon": [[22, 18], [42, 18], [42, 32], [22, 32]],
+      "labelPoint": [32, 25]
+    },
+    {
+      "id": "guest-bedroom",
+      "name": "Bedroom 2",
+      "shortName": "BEDROOM 2",
+      "category": "bedroom",
+      "polygon": [[0, 20], [14, 20], [14, 32], [0, 32]],
+      "labelPoint": [7, 26]
+    },
+    {
+      "id": "bath-1",
+      "name": "Bathroom",
+      "shortName": "BATH",
+      "category": "bath",
+      "polygon": [[14, 18], [22, 18], [22, 32], [14, 32]],
+      "labelPoint": [18, 25]
+    }
+  ],
+  "walls": [
+    {"id": "w-south", "x1": 0, "y1": 0, "x2": 42, "y2": 0.6, "kind": "exterior", "openings": [{"id": "d-front", "offset": 3, "width": 3, "kind": "door"}]},
+    {"id": "w-north", "x1": 0, "y1": 31.4, "x2": 42, "y2": 32, "kind": "exterior", "openings": [{"id": "win-1", "offset": 4, "width": 6, "kind": "window"}, {"id": "win-2", "offset": 26, "width": 10, "kind": "window"}]},
+    {"id": "w-west", "x1": 0, "y1": 0, "x2": 0.6, "y2": 32, "kind": "exterior"},
+    {"id": "w-east", "x1": 41.4, "y1": 0, "x2": 42, "y2": 32, "kind": "exterior", "openings": [{"id": "win-3", "offset": 4, "width": 8, "kind": "window"}]},
+    {"id": "w-entry-living", "x1": 9.75, "y1": 0, "x2": 10.25, "y2": 18, "kind": "interior", "openings": [{"id": "o-entry", "offset": 3, "width": 5, "kind": "opening"}]},
+    {"id": "w-mid-horiz", "x1": 10, "y1": 17.75, "x2": 42, "y2": 18.25, "kind": "interior", "openings": [{"id": "d-bed1", "offset": 14, "width": 3, "kind": "door"}, {"id": "d-bath", "offset": 6, "width": 2.5, "kind": "door"}]},
+    {"id": "w-bed2-south", "x1": 0, "y1": 19.75, "x2": 14, "y2": 20.25, "kind": "interior", "openings": [{"id": "d-bed2", "offset": 4, "width": 3, "kind": "door"}]},
+    {"id": "w-bath-west", "x1": 13.75, "y1": 18, "x2": 14.25, "y2": 32, "kind": "interior"},
+    {"id": "w-bath-east", "x1": 21.75, "y1": 18, "x2": 22.25, "y2": 32, "kind": "interior"}
+  ],
+  "fixtures": []
+}

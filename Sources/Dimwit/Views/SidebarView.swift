@@ -1,0 +1,1042 @@
+import SwiftUI
+
+enum SidebarTab: String, CaseIterable, Identifiable {
+    case classes = "Links"
+    case rooms = "Rooms"
+    case controls = "Controls"
+    case lights = "Lights"
+
+    var id: String { rawValue }
+}
+
+enum ControlTypeFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case seeTouch = "seeTouch"
+    case sunnata = "Sunnata"
+    case pico = "Pico"
+    case dimmers = "Dimmers"
+    case sensors = "Sensors"
+
+    var id: String { rawValue }
+
+    func matches(_ kp: LutronKeypadDevice) -> Bool {
+        let lower = kp.deviceType.lowercased()
+        switch self {
+        case .all:      return true
+        case .seeTouch: return lower.contains("seetouch")
+        case .sunnata:  return lower.contains("sunnata")
+        case .pico:     return lower.contains("pico")
+        case .dimmers:  return kp.isWallDimmer && !kp.isPrimaryKeypad
+        case .sensors:  return kp.isOccupancySensor
+        }
+    }
+}
+
+enum LightQuickFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case on = "On"
+    case linked = "Linked"
+    case unplaced = "Unplaced"
+
+    var id: String { rawValue }
+}
+
+struct SidebarView: View {
+    @Environment(AppState.self) private var appState
+    @State private var tab: SidebarTab = .controls
+    @State private var controlFilter: ControlTypeFilter = .all
+    @State private var unplacedControlsOnly = false
+    @State private var lightFilter: LightQuickFilter = .all
+    @State private var showNewRoomSheet = false
+    @State private var newRoomName = ""
+    @FocusState private var isSearchFocused: Bool
+
+    private var searchTokens: [String] {
+        appState.searchText
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+    }
+
+    private var isSearching: Bool { !searchTokens.isEmpty }
+
+    var body: some View {
+        @Bindable var state = appState
+
+        VStack(spacing: 0) {
+            // 1. Universal Search Bar at the very top (Cmd+F focuses anytime!)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(isSearching ? Color.cyan : Color.secondary)
+                    .font(.caption)
+                TextField("Search lights, keypads, rooms, types…", text: $state.searchText)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                    .focused($isSearchFocused)
+                    .onExitCommand {
+                        appState.searchText = ""
+                        isSearchFocused = false
+                    }
+                if isSearching {
+                    Button {
+                        appState.searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(
+                isSearching ? Color.cyan.opacity(0.10) : Color.white.opacity(0.06),
+                in: RoundedRectangle(cornerRadius: 8)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(isSearching ? Color.cyan.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 1)
+            )
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+            .background(
+                // Hidden Cmd+F shortcut hook
+                Button("") { isSearchFocused = true }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+            )
+
+            // 2. Show either Universal Instant Search Results OR Normal Tabbed Browser
+            if isSearching {
+                Divider()
+                universalSearchResults
+            } else {
+                // Compact 4-tab bar
+                HStack(spacing: 4) {
+                    ForEach(SidebarTab.allCases) { t in
+                        let isActive = tab == t
+                        Button {
+                            tab = t
+                        } label: {
+                            Text(t.rawValue)
+                                .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 5)
+                                .background(
+                                    isActive ? Color.accentColor : Color.white.opacity(0.06),
+                                    in: RoundedRectangle(cornerRadius: 6)
+                                )
+                                .foregroundStyle(isActive ? Color.white : Color.primary.opacity(0.85))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+
+                Divider()
+
+                switch tab {
+                case .classes:
+                    linksList
+                case .rooms:
+                    roomsList
+                case .controls:
+                    controlsList
+                case .lights:
+                    lightsList
+                }
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .sheet(isPresented: $showNewRoomSheet) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("New Room")
+                    .font(.headline)
+                Text("Create a custom room in Dimwit so you can organize lights and keypads however you like.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("e.g. Dining, Bar, West Hallway", text: $newRoomName)
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { showNewRoomSheet = false }
+                    Button("Create") {
+                        let trimmed = newRoomName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        let room = appState.createCustomRoom(name: trimmed)
+                        appState.selection = .area(room.id)
+                        newRoomName = ""
+                        showNewRoomSheet = false
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(newRoomName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(20)
+            .frame(width: 340)
+        }
+    }
+
+    // MARK: - Universal Instant Search Results (Across Lights, Controls, Rooms & Links!)
+
+    private var universalSearchResults: some View {
+        let matchedZones = matchingZones(tokens: searchTokens)
+        let matchedControls = matchingControls(tokens: searchTokens)
+        let matchedRooms = appState.allRooms.filter { matchesAllTokens(searchTokens, in: $0.name) }
+        let matchedLinkedButtons = appState.userStore.behaviors.filter { beh in
+            let links = appState.linkedButtons(for: beh.id)
+            guard links.count >= 2 else { return false }
+            let btnNames = links.map { "\(appState.displayName(for: $0.keypad)) \($0.button.displayLabel)" }.joined(separator: " ")
+            return matchesAllTokens(searchTokens, in: "\(beh.name) \(btnNames) linked button")
+        }
+        let matchedMirrors = appState.userStore.mirrorGroups.filter { grp in
+            let names = grp.keypadHrefs.compactMap { appState.keypadByHref[$0].map { appState.displayName(for: $0) } }.joined(separator: " ")
+            return matchesAllTokens(searchTokens, in: "\(grp.name) \(names) mirrored twin linked keypad")
+        }
+        let matchedLinkedLights = appState.userStore.linkedLightGroups.filter { grp in
+            let names = grp.zoneHrefs.compactMap { appState.zoneByHref[$0]?.name }.joined(separator: " ")
+            return matchesAllTokens(searchTokens, in: "\(grp.name) \(names) linked light")
+        }
+
+        let total = matchedZones.count + matchedControls.count + matchedRooms.count
+            + matchedLinkedButtons.count + matchedMirrors.count + matchedLinkedLights.count
+
+        return Group {
+            if total == 0 {
+                VStack(spacing: 10) {
+                    Spacer()
+                    Image(systemName: "magnifyingglass")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                    Text("No matches for \"\(appState.searchText)\"")
+                        .font(.callout.weight(.medium))
+                    Text("Try a light name (`disc`), room (`kitchen`), or hardware type (`seetouch`, `pico`, `dimmer`).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18)
+                    Button("Clear Search") {
+                        appState.searchText = ""
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Spacer()
+                }
+            } else {
+                List {
+                    if !matchedZones.isEmpty {
+                        Section("Lights (\(matchedZones.count))") {
+                            ForEach(matchedZones) { zone in
+                                SidebarZoneRow(zone: zone, showRoomPrefix: true)
+                            }
+                        }
+                    }
+
+                    if !matchedControls.isEmpty {
+                        Section("Keypads & Dimmers (\(matchedControls.count))") {
+                            ForEach(matchedControls) { kp in
+                                SidebarKeypadRow(kp: kp, showRoomPrefix: true)
+                            }
+                        }
+                    }
+
+                    if !matchedLinkedButtons.isEmpty || !matchedMirrors.isEmpty || !matchedLinkedLights.isEmpty {
+                        Section("Links") {
+                            ForEach(matchedMirrors) { group in
+                                mirrorGroupRow(group)
+                            }
+                            ForEach(matchedLinkedButtons) { beh in
+                                linkedButtonsRow(beh)
+                            }
+                            ForEach(matchedLinkedLights) { grp in
+                                linkedLightGroupRow(grp)
+                            }
+                        }
+                    }
+
+                    if !matchedRooms.isEmpty {
+                        Section("Rooms (\(matchedRooms.count))") {
+                            ForEach(matchedRooms) { room in
+                                SidebarRoomRow(room: room)
+                            }
+                        }
+                    }
+                }
+                .listStyle(.sidebar)
+            }
+        }
+    }
+
+    private func matchesAllTokens(_ tokens: [String], in haystack: String) -> Bool {
+        let lower = haystack.lowercased()
+        return tokens.allSatisfy { lower.contains($0) }
+    }
+
+    private func matchingZones(tokens: [String]) -> [LutronZone] {
+        appState.displayZones.filter { z in
+            let rName = appState.roomName(for: z)
+            let group = appState.linkedLightGroup(for: z.href)
+            let memberNames = group?.zoneHrefs.compactMap { appState.zoneByHref[$0]?.name }.joined(separator: " ") ?? ""
+            let fxKinds = appState.combinedFixtures(for: z.href).map(\.fixture.kind.rawValue).joined(separator: " ")
+            let linkedName = group?.name ?? ""
+            let note = appState.media(for: z.href).locationNote
+            let blob = "\(z.name) \(linkedName) \(memberNames) \(rName) \(z.areaName) \(z.controlType) \(fxKinds) \(note)"
+            return matchesAllTokens(tokens, in: blob)
+        }
+    }
+
+    private func matchingControls(tokens: [String]) -> [LutronKeypadDevice] {
+        appState.allWallControls.filter { kp in
+            let rName = appState.roomName(for: kp)
+            let disp = appState.displayName(for: kp)
+            let btnLabels = kp.buttons.map(\.displayLabel).joined(separator: " ")
+            let localLoadNames = kp.localZoneHrefs.compactMap { appState.zoneByHref[$0]?.name }.joined(separator: " ")
+            let mirrorName = appState.mirrorGroup(for: kp.href)?.name ?? ""
+            let note = appState.media(for: kp.href).locationNote
+            let model = kp.modelNumber ?? ""
+            let roleWord: String = {
+                if kp.isOccupancySensor { return "sensor motion occupancy vacancy detector" }
+                if kp.isWallDimmer && !kp.isPrimaryKeypad { return "dimmer switch wall dimmer" }
+                return "keypad button"
+            }()
+            let blob = "\(disp) \(kp.shortTitle) \(kp.stationName) \(kp.name) \(rName) \(kp.areaName) \(kp.deviceType) \(model) \(roleWord) \(btnLabels) \(localLoadNames) \(mirrorName) \(note)"
+            return matchesAllTokens(tokens, in: blob)
+        }
+    }
+
+    // MARK: - Unified Links Tab (Linked Keypads, Linked Buttons & Linked Lights)
+
+    private var linksList: some View {
+        let activeButtonLinks = appState.userStore.behaviors.filter { appState.linkedButtons(for: $0.id).count >= 2 }
+        let totalLinks = appState.userStore.mirrorGroups.count + activeButtonLinks.count + appState.userStore.linkedLightGroups.count
+
+        return VStack(spacing: 0) {
+            HStack {
+                Text("\(totalLinks) Active Link\(totalLinks == 1 ? "" : "s")")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+
+            if totalLinks == 0 {
+                VStack(spacing: 10) {
+                    Spacer()
+                    Image(systemName: "infinity")
+                        .font(.system(size: 30))
+                        .foregroundStyle(.secondary)
+                    Text("No Links Yet")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Click any keypad to **Link** identical keypads together, click any button to **Link** it with buttons in other rooms, or click any light to **Link** paired lights into one.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18)
+                    Spacer()
+                }
+            } else {
+                List {
+                    if !appState.userStore.mirrorGroups.isEmpty {
+                        Section("Linked Keypads") {
+                            ForEach(appState.userStore.mirrorGroups) { group in
+                                mirrorGroupRow(group)
+                            }
+                        }
+                    }
+
+                    if !activeButtonLinks.isEmpty {
+                        Section("Linked Buttons") {
+                            ForEach(activeButtonLinks) { beh in
+                                linkedButtonsRow(beh)
+                            }
+                        }
+                    }
+
+                    if !appState.userStore.linkedLightGroups.isEmpty {
+                        Section("Linked Lights") {
+                            ForEach(appState.userStore.linkedLightGroups) { grp in
+                                linkedLightGroupRow(grp)
+                            }
+                        }
+                    }
+                }
+                .listStyle(.sidebar)
+            }
+        }
+    }
+
+    private func mirrorGroupRow(_ group: KeypadMirrorGroup) -> some View {
+        let members = group.keypadHrefs.compactMap { appState.keypadByHref[$0] }
+        return HStack(spacing: 8) {
+            Image(systemName: "infinity")
+                .foregroundStyle(group.swiftColor)
+                .font(.caption.bold())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(group.name)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                Text(members.map { appState.displayName(for: $0) }.joined(separator: " ⇄ "))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let first = members.first {
+                appState.selection = .keypad(first.href)
+                appState.selectedButtonHref = nil
+            }
+        }
+    }
+
+    private func linkedLightGroupRow(_ grp: LinkedLightGroup) -> some View {
+        let members = grp.zoneHrefs.compactMap { appState.zoneByHref[$0] }
+        return HStack(spacing: 8) {
+            Image(systemName: "infinity")
+                .foregroundStyle(grp.swiftColor)
+                .font(.caption.bold())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(grp.name)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                Text(members.map(\.name).joined(separator: " ⇄ "))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let first = members.first {
+                appState.selection = .zone(first.href)
+            }
+        }
+    }
+
+    private func linkedButtonsRow(_ beh: LightingBehavior) -> some View {
+        let links = appState.linkedButtons(for: beh.id)
+        let driftCount = links.filter { $0.state.isDrifted }.count
+        let summary = links.map { "\(appState.displayName(for: $0.keypad)) · \($0.button.displayLabel)" }.joined(separator: " ⇄ ")
+        return HStack(spacing: 8) {
+            Image(systemName: "infinity")
+                .foregroundStyle(beh.swiftColor)
+                .font(.caption.bold())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(beh.name)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                Text(summary.isEmpty ? "\(beh.targets.count) lights" : summary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if driftCount > 0 {
+                Text("\(driftCount) out of sync")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.orange.opacity(0.22), in: Capsule())
+                    .foregroundStyle(.orange)
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .listRowBackground(appState.selection == .behavior(beh.id) ? Color.accentColor.opacity(0.22) : Color.clear)
+        .onTapGesture {
+            appState.selection = .behavior(beh.id)
+        }
+    }
+
+    // MARK: - Rooms Tab
+
+    private var roomsList: some View {
+        let rooms = appState.allRooms
+        let hiddenAreas = appState.hiddenNativeAreas
+        let planRooms = appState.apartment.rooms.filter { $0.category != "core" }
+
+        return VStack(spacing: 0) {
+            HStack {
+                Text("\(rooms.count) Rooms")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    showNewRoomSheet = true
+                } label: {
+                    Label("New Room", systemImage: "plus")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+
+            List {
+                Section("Rooms") {
+                    ForEach(rooms) { room in
+                        SidebarRoomRow(room: room)
+                    }
+                }
+                if !hiddenAreas.isEmpty {
+                    Section("Hidden RA3 Rooms") {
+                        ForEach(hiddenAreas) { area in
+                            HStack {
+                                Text(area.name)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Restore") {
+                                    appState.restoreHiddenArea(area.href)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
+                        }
+                    }
+                }
+                Section("Floor Plan Labels") {
+                    ForEach(planRooms) { room in
+                        SidebarFloorPlanRoomRow(room: room)
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+        }
+    }
+
+    // MARK: - Controls Tab (Smart Hardware Type Pills: All | seeTouch | Sunnata | Pico | Dimmers + Unplaced!)
+
+    private var controlsList: some View {
+        let allControls = appState.allWallControls
+        let filtered = allControls.filter { kp in
+            guard controlFilter.matches(kp) else { return false }
+            if unplacedControlsOnly && appState.userStore.keypadPins[kp.href] != nil {
+                return false
+            }
+            return true
+        }
+        let grouped = Dictionary(grouping: filtered, by: { appState.roomId(for: $0) })
+        let sortedRoomIds = grouped.keys.sorted { idA, idB in
+            let nameA = appState.room(byId: idA)?.name ?? idA
+            let nameB = appState.room(byId: idB)?.name ?? idB
+            return nameA.localizedCaseInsensitiveCompare(nameB) == .orderedAscending
+        }
+
+        return VStack(spacing: 0) {
+            // Sleek horizontal type filter pills
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(ControlTypeFilter.allCases) { f in
+                        let count = allControls.filter { f.matches($0) }.count
+                        let active = controlFilter == f
+                        Button {
+                            controlFilter = f
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(f.rawValue)
+                                Text("\(count)")
+                                    .foregroundStyle(active ? Color.white.opacity(0.85) : Color.secondary)
+                            }
+                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(active ? Color.cyan.opacity(0.85) : Color.white.opacity(0.06), in: Capsule())
+                            .foregroundStyle(active ? Color.black : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Unplaced toggle pill
+                    Button {
+                        unplacedControlsOnly.toggle()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "mappin.slash")
+                                .font(.system(size: 9))
+                            Text("Unplaced")
+                        }
+                        .font(.system(size: 10.5, weight: unplacedControlsOnly ? .semibold : .medium))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(unplacedControlsOnly ? Color.amberAccent : Color.white.opacity(0.06), in: Capsule())
+                        .foregroundStyle(unplacedControlsOnly ? Color.black : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show only controls not yet placed on the floor plan")
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+            }
+
+            Divider()
+
+            List {
+                ForEach(sortedRoomIds, id: \.self) { rid in
+                    let rName = appState.room(byId: rid)?.name ?? (grouped[rid]?.first?.areaName ?? rid)
+                    Section {
+                        ForEach(grouped[rid] ?? []) { kp in
+                            SidebarKeypadRow(kp: kp)
+                        }
+                    } header: {
+                        EditableRoomSectionHeader(roomId: rid, roomName: rName)
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+        }
+    }
+
+    // MARK: - Lights Tab (Quick Filter Pills: All | On | Linked | Unplaced)
+
+    private var lightsList: some View {
+        let baseZones = appState.displayZones
+        let filtered = baseZones.filter { z in
+            switch lightFilter {
+            case .all:      return true
+            case .on:       return (appState.zoneLevels[z.href] ?? 0) > 0
+            case .linked:   return appState.linkedLightGroup(for: z.href) != nil
+            case .unplaced: return appState.combinedFixtures(for: z.href).isEmpty
+            }
+        }
+        let grouped = Dictionary(grouping: filtered, by: { appState.roomId(for: $0) })
+        let sortedRoomIds = grouped.keys.sorted { idA, idB in
+            let nameA = appState.room(byId: idA)?.name ?? idA
+            let nameB = appState.room(byId: idB)?.name ?? idB
+            return nameA.localizedCaseInsensitiveCompare(nameB) == .orderedAscending
+        }
+
+        return VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(LightQuickFilter.allCases) { f in
+                        let count: Int = {
+                            switch f {
+                            case .all:      return baseZones.count
+                            case .on:       return baseZones.filter { (appState.zoneLevels[$0.href] ?? 0) > 0 }.count
+                            case .linked:   return baseZones.filter { appState.linkedLightGroup(for: $0.href) != nil }.count
+                            case .unplaced: return baseZones.filter { appState.combinedFixtures(for: $0.href).isEmpty }.count
+                            }
+                        }()
+                        let active = lightFilter == f
+                        Button {
+                            lightFilter = f
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(f.rawValue)
+                                Text("\(count)")
+                                    .foregroundStyle(active ? Color.black.opacity(0.75) : Color.secondary)
+                            }
+                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(active ? Color.amberAccent : Color.white.opacity(0.06), in: Capsule())
+                            .foregroundStyle(active ? Color.black : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+            }
+
+            Divider()
+
+            List {
+                ForEach(sortedRoomIds, id: \.self) { rid in
+                    let rName = appState.room(byId: rid)?.name ?? (grouped[rid]?.first?.areaName ?? rid)
+                    Section {
+                        ForEach(grouped[rid] ?? []) { zone in
+                            SidebarZoneRow(zone: zone)
+                        }
+                    } header: {
+                        EditableRoomSectionHeader(roomId: rid, roomName: rName)
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+        }
+    }
+}
+
+// MARK: - Sidebar Rows
+
+private struct SidebarKeypadRow: View {
+    @Environment(AppState.self) private var appState
+    let kp: LutronKeypadDevice
+    var showRoomPrefix: Bool = false
+
+    var body: some View {
+        let isPlaced = appState.userStore.keypadPins[kp.href] != nil
+        let isPlacingThis = appState.placementTarget == .keypad(kp.href)
+        let isPico = kp.deviceType.lowercased().contains("pico")
+        let isDimmerOnly = kp.isWallDimmer && !kp.isPrimaryKeypad
+        let isSensor = kp.isOccupancySensor
+        let isOccupied = isSensor && appState.isOccupied(kp)
+        let isMirrored = appState.mirrorGroup(for: kp.href) != nil
+        let hasMedia = appState.media(for: kp.href).hasAnyImage
+        let cleanType = kp.deviceType.replacingOccurrences(of: "Keypad", with: "")
+        let accent: Color = isSensor ? (isOccupied ? .green : .teal) : (isDimmerOnly ? .green : .cyan)
+        let pinColor: Color = isPlacingThis ? .amberAccent : (isPlaced ? accent : .secondary)
+
+        let subtitle: String = {
+            let roomPrefix = showRoomPrefix ? "\(appState.roomName(for: kp)) · " : ""
+            if isSensor {
+                let occ = appState.occupancyStatus(for: kp)
+                let bat = appState.sensorBattery[kp.href].map { " · Battery \($0)" } ?? ""
+                return roomPrefix + "Motion Sensor · \(occ)\(bat)"
+            }
+            if isDimmerOnly {
+                let loadNames = kp.localZoneHrefs.compactMap { appState.zoneByHref[$0]?.name }.joined(separator: ", ")
+                return roomPrefix + (loadNames.isEmpty ? "Wall Dimmer · \(kp.name)" : "Dimmer → \(loadNames)")
+            }
+            return roomPrefix + "\(kp.programmedButtons.count) btns · \(cleanType)"
+        }()
+
+        let rowIcon: String = {
+            if isSensor { return "figure.walk.motion" }
+            if isDimmerOnly { return "slider.vertical.3" }
+            return isPico ? "rectangle.portrait" : "rectangle.grid.1x2.fill"
+        }()
+
+        HStack(spacing: 8) {
+            Image(systemName: rowIcon)
+                .foregroundStyle((isPlaced || isOccupied) ? accent : Color.secondary)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(appState.displayName(for: kp))
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    if isMirrored {
+                        Image(systemName: "infinity")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.cyan)
+                    }
+                    if hasMedia {
+                        Image(systemName: "photo.fill")
+                            .font(.system(size: 8.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button {
+                appState.placementTarget = isPlacingThis ? nil : .keypad(kp.href)
+            } label: {
+                Image(systemName: isPlaced ? "mappin.circle.fill" : "mappin.and.ellipse")
+                    .foregroundStyle(pinColor)
+            }
+            .buttonStyle(.plain)
+            .help(isPlaced ? "Re-place on floor plan" : "Place on floor plan")
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .listRowBackground(appState.selection == .keypad(kp.href) ? accent.opacity(0.20) : Color.clear)
+        .onTapGesture {
+            appState.selection = .keypad(kp.href)
+            appState.selectedButtonHref = nil
+        }
+    }
+}
+
+private struct SidebarZoneRow: View {
+    @Environment(AppState.self) private var appState
+    let zone: LutronZone
+    var showRoomPrefix: Bool = false
+
+    var body: some View {
+        let primaryHref = appState.primaryZoneHref(for: zone.href)
+        let lvl = appState.zoneLevels[primaryHref] ?? 0
+        let zFixtures = appState.combinedFixtures(for: zone.href)
+        let isPlaced = !zFixtures.isEmpty
+        let inferredKind = FixtureVisualKind.infer(from: zone.name, isSwitched: zone.isSwitched)
+        let isPlacingThis: Bool = {
+            if case .fixture(let zh, _) = appState.placementTarget {
+                return appState.primaryZoneHref(for: zh) == primaryHref
+            }
+            return false
+        }()
+        let hasMedia = appState.media(for: primaryHref).hasAnyImage
+        let isLinkedLight = appState.linkedLightGroup(for: zone.href) != nil
+        let ctrlCount = appState.combinedControllers(for: zone.href).count
+        let bulbColor: Color = lvl > 0 ? .amberAccent : .secondary
+        let pinColor: Color = isPlacingThis ? .amberAccent : (isPlaced ? Color.amberAccent.opacity(0.85) : .secondary)
+        let btnLabel = ctrlCount == 1 ? "button" : "buttons"
+        let roomPrefix = showRoomPrefix ? "\(appState.roomName(for: zone)) · " : ""
+
+        HStack(spacing: 8) {
+            Button {
+                appState.toggleZone(primaryHref)
+            } label: {
+                Image(systemName: lvl > 0 ? "lightbulb.fill" : "lightbulb")
+                    .foregroundStyle(bulbColor)
+            }
+            .buttonStyle(.plain)
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    if isLinkedLight {
+                        Image(systemName: "infinity")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.amberAccent)
+                    }
+                    Text(appState.lightDisplayName(for: zone))
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    if zFixtures.count > 1 {
+                        Text("×\(zFixtures.count)")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .padding(.horizontal, 4)
+                            .background(Color.amberAccent.opacity(0.2), in: Capsule())
+                            .foregroundStyle(.amberAccent)
+                    }
+                    if hasMedia {
+                        Image(systemName: "photo.fill")
+                            .font(.system(size: 8.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text("\(roomPrefix)\(lvl)% · \(ctrlCount) \(btnLabel)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+
+            Button {
+                appState.linearDrawStart = nil
+                appState.placementTarget = isPlacingThis ? nil : .fixture(zoneHref: primaryHref, kind: inferredKind)
+            } label: {
+                Image(systemName: isPlaced ? "mappin.circle.fill" : "mappin.and.ellipse")
+                    .foregroundStyle(pinColor)
+            }
+            .buttonStyle(.plain)
+            .help(isPlaced ? "Add another fixture on floor plan" : "Place on floor plan (\(inferredKind.rawValue))")
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .listRowBackground(appState.selection == .zone(primaryHref) ? Color.amberAccent.opacity(0.20) : Color.clear)
+        .onTapGesture {
+            appState.selection = .zone(primaryHref)
+            appState.selectedButtonHref = nil
+        }
+    }
+}
+
+private struct SidebarRoomRow: View {
+    @Environment(AppState.self) private var appState
+    let room: DimwitRoom
+
+    @State private var isEditing = false
+    @State private var draftName = ""
+
+    var body: some View {
+        let zCount = appState.displayZones.filter { appState.roomId(for: $0) == room.id }.count
+        let kCount = appState.primaryKeypads.filter { appState.roomId(for: $0) == room.id }.count
+
+        HStack(spacing: 8) {
+            Image(systemName: room.isNativeRA3 ? "square.split.2x2" : "folder.fill")
+                .foregroundStyle(room.isNativeRA3 ? Color.secondary : Color.purple)
+                .frame(width: 16)
+
+            if isEditing {
+                TextField("Room Name", text: $draftName)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .onSubmit { commit() }
+                Button("Save") { commit() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                Button {
+                    isEditing = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2)
+                }
+                .buttonStyle(.plain)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(room.name)
+                            .font(.callout.weight(.medium))
+                            .lineLimit(1)
+                        if !room.isNativeRA3 {
+                            Text("Custom")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 1)
+                                .background(Color.purple.opacity(0.22), in: Capsule())
+                                .foregroundStyle(.purple)
+                        }
+                    }
+                    Text("\(zCount) lights · \(kCount) keypads")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    draftName = room.name
+                    isEditing = true
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(room.isNativeRA3 ? "Rename Room on RA3" : "Rename Custom Room")
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .listRowBackground(appState.selection == .area(room.id) ? Color.accentColor.opacity(0.22) : Color.clear)
+        .onTapGesture {
+            if !isEditing {
+                appState.selection = .area(room.id)
+                appState.selectedButtonHref = nil
+            }
+        }
+    }
+
+    private func commit() {
+        let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        isEditing = false
+        guard !name.isEmpty, name != room.name else { return }
+        Task { await appState.renameRoom(id: room.id, to: name) }
+    }
+}
+
+private struct SidebarFloorPlanRoomRow: View {
+    @Environment(AppState.self) private var appState
+    let room: RoomZone
+
+    @State private var isEditing = false
+    @State private var draftName = ""
+
+    var body: some View {
+        let current = appState.displayName(forFloorPlanRoom: room)
+
+        HStack(spacing: 8) {
+            Image(systemName: "map")
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+
+            if isEditing {
+                TextField("Label", text: $draftName)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.small)
+                    .onSubmit { commit() }
+                Button("Save") { commit() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(current)
+                        .font(.callout)
+                        .lineLimit(1)
+                    if current != room.name {
+                        Text(room.name)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer()
+                Button {
+                    draftName = current
+                    isEditing = true
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Rename label on floor plan")
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func commit() {
+        appState.setFloorPlanRoomName(room.id, to: draftName)
+        isEditing = false
+    }
+}
+
+struct EditableRoomSectionHeader: View {
+    @Environment(AppState.self) private var appState
+    let roomId: String
+    let roomName: String
+
+    @State private var isEditing = false
+    @State private var draft = ""
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if isEditing {
+                TextField("Room Name", text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.mini)
+                    .onSubmit { commit() }
+                    .onExitCommand { isEditing = false }
+                Button("Save") { commit() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                Button {
+                    isEditing = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9))
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text(roomName)
+                    .lineLimit(1)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        draft = roomName
+                        isEditing = true
+                    }
+                    .onTapGesture(count: 1) {
+                        appState.selection = .area(roomId)
+                        appState.selectedButtonHref = nil
+                    }
+                Spacer()
+                Button {
+                    draft = roomName
+                    isEditing = true
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 10))
+                        .foregroundStyle(isHovered ? Color.primary : Color.secondary.opacity(0.6))
+                }
+                .buttonStyle(.plain)
+                .help("Rename '\(roomName)' (syncs to RA3)")
+            }
+        }
+        .onHover { isHovered = $0 }
+    }
+
+    private func commit() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        isEditing = false
+        guard !trimmed.isEmpty, trimmed != roomName else { return }
+        Task { await appState.renameRoom(id: roomId, to: trimmed) }
+    }
+}

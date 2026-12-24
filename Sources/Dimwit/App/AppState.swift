@@ -1,0 +1,3417 @@
+import AppKit
+import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum WorkspaceViewMode: String, CaseIterable, Identifiable {
+    case floorPlan = "Floor Plan"
+    case connections = "Connections"
+
+    var id: String { rawValue }
+}
+
+struct PendingMirrorLink: Identifiable {
+    let id = UUID()
+    let keypadAHref: String
+    let keypadBHref: String
+    let existingGroupId: UUID?
+    let suggestedName: String
+    let diffs: [MirrorButtonDiff]
+}
+
+struct PendingButtonLink: Identifiable {
+    let id = UUID()
+    let buttonHref: String
+    let slot: PresetSlot
+    let targetBehaviorId: UUID?       // non-nil when linking to existing Scene
+    let targetPeerButtonHref: String? // non-nil when linking directly button-to-button
+    let suggestedSceneName: String
+    let diffs: [DriftDetail]
+}
+
+struct MirrorDriftReport: Identifiable {
+    let group: KeypadMirrorGroup
+    let referenceKeypad: LutronKeypadDevice
+    let driftedKeypad: LutronKeypadDevice
+    let diffs: [MirrorButtonDiff]
+
+    var id: String { "\(group.id.uuidString)::\(driftedKeypad.href)" }
+}
+
+enum AppSelection: Equatable, Hashable {
+    case none
+    case area(String)          // areaHref
+    case zone(String)          // zoneHref
+    case keypad(String)        // deviceHref
+    case behavior(UUID)        // LightingBehavior.id
+}
+
+enum PlacementTarget: Equatable, Hashable {
+    case fixture(zoneHref: String, kind: FixtureVisualKind)
+    case keypad(String)
+}
+
+enum ScenePaintOrigin: Equatable {
+    case behavior(UUID)
+    case button(buttonHref: String, slot: PresetSlot)
+}
+
+struct ScenePaintSession: Equatable {
+    let origin: ScenePaintOrigin
+    let title: String
+    let accentHex: String
+    var targetsByZone: [String: BehaviorTarget]
+    var focusedZoneHref: String?
+
+    var accentColor: Color { Color(hex: accentHex) }
+}
+
+struct LinkedLightButtonMismatch: Identifiable {
+    let keypad: LutronKeypadDevice
+    let button: LutronButton
+    let slot: PresetSlot
+    let presetHref: String
+    let currentByZone: [String: String]           // zoneHref -> "55%" or "not set"
+    let currentTargetsByZone: [String: BehaviorTarget]
+    var proposedTarget: BehaviorTarget            // user-editable unified target to apply to all zones
+
+    var id: String { "\(button.href)::\(slot.rawValue)" }
+}
+
+struct PendingLinkedLightAudit: Identifiable {
+    let id = UUID()
+    let group: LinkedLightGroup
+    var mismatches: [LinkedLightButtonMismatch]
+}
+
+struct LightboxRequest: Identifiable {
+    let id = UUID()
+    let entityKey: String
+    let title: String
+    let startWithPhoto: Bool
+}
+
+struct ActiveLocateSession: Equatable {
+    enum Mode: Equatable {
+        case device(deviceHref: String, title: String)
+        case zones(zoneHrefs: [String], title: String)
+        case stepThrough(buttonTitle: String, orderedPrimaryZoneHrefs: [String], currentIndex: Int)
+    }
+
+    let mode: Mode
+
+    var activeDeviceHref: String? {
+        if case .device(let href, _) = mode { return href }
+        return nil
+    }
+
+    var currentPrimaryZoneHref: String? {
+        switch mode {
+        case .device:
+            return nil
+        case .zones(let list, _):
+            return list.first
+        case .stepThrough(_, let list, let idx):
+            guard idx >= 0, idx < list.count else { return nil }
+            return list[idx]
+        }
+    }
+}
+
+struct ControllingButtonRef: Identifiable, Hashable {
+    let keypad: LutronKeypadDevice
+    let button: LutronButton
+    let slot: PresetSlot
+    let assignment: PresetAssignment
+    let linkedBehaviorId: UUID?
+
+    var id: String { "\(button.href)::\(slot.rawValue)::\(assignment.href)" }
+}
+
+@MainActor
+@Observable
+final class AppState {
+    // MARK: - Floor Plan
+    var apartment: ApartmentSpec
+
+    // MARK: - Live Lutron Topology & State
+    var projectName: String = "My Home"
+    var projectModifiedTimestamp: LutronTimestamp?
+    var areas: [LutronArea] = []
+    var zones: [LutronZone] = []
+    var keypads: [LutronKeypadDevice] = []
+    var assignmentsByPreset: [String: [PresetAssignment]] = [:]
+    var zoneLevels: [String: Int] = [:]
+    var areaOccupancy: [String: String] = [:]       // areaHref -> "Occupied" | "Unoccupied" | "Unknown"
+    var sensorBattery: [String: String] = [:]       // deviceHref -> "Good" | "Low"
+    var sensorAvailability: [String: String] = [:]  // deviceHref -> "Available" | ...
+
+    // MARK: - User Store (OOP Classes, Pointers, Floor Plan Pins)
+    var userStore: DimwitUserStore = DimwitUserStore()
+
+    // MARK: - UI State
+    var viewMode: WorkspaceViewMode = .floorPlan
+    var connectionState: LEAPConnectionState = .disconnected
+    var isSyncing: Bool = false
+    var statusBanner: String?
+    var lastError: String?
+    var selection: AppSelection = .none
+    var selectedButtonHref: String?
+    var selectedSlot: PresetSlot = .primary
+    var placementTarget: PlacementTarget?
+    var linearDrawStart: CGPoint?          // First click point when drawing a 2-point LED strip
+    var paintingSession: ScenePaintSession?
+    var showCircuitsOverlay: Bool = false
+    var showWallDimmersInSidebar: Bool = true
+    var mirrorPickSourceHref: String?      // when non-nil, compatible keypads pulse on Floor Plan!
+    var lightLinkPickSourceHref: String?   // when non-nil, compatible lights pulse warm gold on Floor Plan!
+    var pendingMirrorLink: PendingMirrorLink?
+    var pendingButtonLink: PendingButtonLink?
+    var pendingLinkedLightAudit: PendingLinkedLightAudit?
+    var lightboxRequest: LightboxRequest?
+    var locateSession: ActiveLocateSession?
+    var photoMapperSession: PhotoMapperSession?
+    var showDriftSheet: Bool = false
+    var showAssistantSheet: Bool = false
+    var showPhantomKeypads: Bool = false
+    var searchText: String = ""
+    var mediaVersion: Int = 0              // Incremented on image upload/delete to refresh views immediately
+
+    // MARK: - Media Store
+    let mediaStore: MediaStore
+
+    // Real-time wall press pulse
+    var lastPressedKeypadHref: String?
+    var lastPressedButtonHref: String?
+    var lastPressedTimestamp: Date?
+
+    // MARK: - Fast O(1) Derived Indices
+    private(set) var zoneByHref: [String: LutronZone] = [:]
+    private(set) var keypadByHref: [String: LutronKeypadDevice] = [:]
+    private(set) var buttonByHref: [String: LutronButton] = [:]
+    private(set) var behaviorById: [UUID: LightingBehavior] = [:]
+    private(set) var pointerByKey: [String: ButtonPointer] = [:] // "\(buttonHref)::\(slot)"
+    private(set) var controllersByZone: [String: [ControllingButtonRef]] = [:]
+    private(set) var syncStateByKey: [String: ButtonSyncState] = [:]
+
+    // MARK: - Private Infrastructure
+    private var leapClient: LEAPClient?
+    private var dimThrottleTasks: [String: Task<Void, Never>] = [:]
+    private var lastDimSentAt: [String: Date] = [:]
+    private var linkedGroupSuppressUntil: [UUID: Date] = [:]
+    private var pulseClearTask: Task<Void, Never>?
+    private var locateTask: Task<Void, Never>?
+    private var photoScanTask: Task<Void, Never>?
+    private var locateSavedLevels: [String: Int] = [:]
+    private var locateIdentifyingDeviceHref: String?
+
+    private let appSupportDir: URL
+    private let userStoreURL: URL
+    private let systemCacheURL: URL
+    private let localFloorPlanURL: URL
+    private let localSeedAssignmentsURL: URL
+
+    init() {
+        // 1. Setup ~/Library/Application Support/Dimwit
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        self.appSupportDir = base.appendingPathComponent("Dimwit", isDirectory: true)
+        try? FileManager.default.createDirectory(at: appSupportDir, withIntermediateDirectories: true)
+        self.userStoreURL = appSupportDir.appendingPathComponent("user_store.json")
+        self.systemCacheURL = appSupportDir.appendingPathComponent("system_cache.json")
+        let localFPURL = appSupportDir.appendingPathComponent("floorplan.json")
+        self.localFloorPlanURL = localFPURL
+        self.localSeedAssignmentsURL = appSupportDir.appendingPathComponent("assignments_cache.json")
+        self.mediaStore = MediaStore(appSupportDir: appSupportDir)
+
+        // 2. Load user's private local floorplan.json first, falling back to bundled sample_floorplan.json
+        let floorplanURL: URL?
+        if FileManager.default.fileExists(atPath: localFPURL.path) {
+            floorplanURL = localFPURL
+        } else {
+            floorplanURL = Bundle.main.url(forResource: "sample_floorplan", withExtension: "json")
+                ?? Bundle.module.url(forResource: "sample_floorplan", withExtension: "json")
+        }
+        if let url = floorplanURL,
+           let data = try? Data(contentsOf: url),
+           let spec = try? JSONDecoder().decode(ApartmentSpec.self, from: data) {
+            self.apartment = spec
+        } else {
+            self.apartment = ApartmentSpec(
+                name: "My Home",
+                address: "",
+                unit: "",
+                ceilingHeight: 9.5,
+                bounds: PlanBounds(minX: 0, maxX: 42, minY: 0, maxY: 32),
+                rooms: [],
+                walls: [],
+                fixtures: []
+            )
+        }
+
+        // 3. Instant disk load for frame-1 responsiveness (<5ms)
+        loadLocalStoresSync()
+        migrateLegacyZonePinsIfNeeded()
+        rebuildIndices()
+        if userStore.floorPlanRoomLinks.isEmpty && !areas.isEmpty {
+            _ = autoConnectFloorPlanRooms(silent: true)
+        }
+
+        // 4. Kick off live LEAP connection asynchronously (when configured)
+        Task {
+            await connectAndSync()
+        }
+    }
+
+    func importFloorPlanPicker() {
+        let panel = NSOpenPanel()
+        panel.title = "Import Floor Plan JSON"
+        panel.prompt = "Import"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try Data(contentsOf: url)
+            let spec = try JSONDecoder().decode(ApartmentSpec.self, from: data)
+            try data.write(to: localFloorPlanURL, options: .atomic)
+            self.apartment = spec
+            _ = autoConnectFloorPlanRooms(silent: true)
+            statusBanner = "Imported floor plan '\(spec.name)'"
+            clearStatusBannerSoon()
+        } catch {
+            lastError = "Invalid floor plan JSON: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - Computed Summaries
+
+    var driftedPointers: [(pointer: ButtonPointer, button: LutronButton, keypad: LutronKeypadDevice, behavior: LightingBehavior, diffs: [DriftDetail])] {
+        var result: [(ButtonPointer, LutronButton, LutronKeypadDevice, LightingBehavior, [DriftDetail])] = []
+        for ptr in userStore.pointers {
+            let state = syncStateByKey[ptr.id] ?? .unlinked
+            if case .drifted(_, let diffs) = state,
+               let btn = buttonByHref[ptr.buttonHref],
+               let kp = keypadByHref[btn.deviceHref],
+               let beh = behaviorById[ptr.behaviorId] {
+                result.append((ptr, btn, kp, beh, diffs))
+            }
+        }
+        return result
+    }
+
+    var primaryKeypads: [LutronKeypadDevice] {
+        keypads.filter { kp in
+            if showPhantomKeypads {
+                return kp.isPrimaryKeypad || !kp.buttons.isEmpty
+            }
+            return kp.isPrimaryKeypad && !kp.isPhantom
+        }
+    }
+
+    /// All physical controls including Keypads, Picos, Maestro Wall Dimmers/Switches, AND Occupancy Sensors.
+    var allWallControls: [LutronKeypadDevice] {
+        keypads.filter { kp in
+            if kp.isPhantom { return showPhantomKeypads }
+            return kp.isPrimaryKeypad || kp.isWallDimmer || kp.isOccupancySensor || !kp.localZoneHrefs.isEmpty
+        }
+    }
+
+    func occupancyStatus(for device: LutronKeypadDevice) -> String {
+        areaOccupancy[device.areaHref] ?? "Unknown"
+    }
+
+    func isOccupied(_ device: LutronKeypadDevice) -> Bool {
+        occupancyStatus(for: device).lowercased() == "occupied"
+    }
+
+    /// Wall controls grouped into physical multi-gang wallboxes.
+    var allWallboxes: [LutronWallbox] {
+        let grouped = Dictionary(grouping: allWallControls) { kp in
+            kp.controlStationHref ?? kp.href
+        }
+        return grouped.compactMap { boxId, devs in
+            guard let first = devs.first else { return nil }
+            let sortedDevs = devs.sorted { $0.name < $1.name }
+            return LutronWallbox(
+                id: boxId,
+                name: first.stationName.isEmpty ? first.name : first.stationName,
+                areaHref: first.areaHref,
+                areaName: first.areaName,
+                devices: sortedDevs
+            )
+        }.sorted { ($0.areaName, $0.name) < ($1.areaName, $1.name) }
+    }
+
+    /// Devices sharing the same physical wallbox as the given device.
+    func wallboxSiblings(for keypad: LutronKeypadDevice) -> [LutronKeypadDevice] {
+        guard let stHref = keypad.controlStationHref else { return [keypad] }
+        return allWallControls
+            .filter { $0.controlStationHref == stHref }
+            .sorted { $0.name < $1.name }
+    }
+
+    /// All placed fixtures for a zone (1..N physical lights on a shared circuit).
+    func fixtures(for zoneHref: String) -> [ZoneFixture] {
+        userStore.zoneFixtures[zoneHref] ?? []
+    }
+
+    var totalPlacedZoneCount: Int {
+        displayZones.filter { !combinedFixtures(for: $0.href).isEmpty }.count
+    }
+
+    var totalPlacedFixtureCount: Int {
+        userStore.zoneFixtures.values.reduce(0) { $0 + $1.count }
+    }
+
+    var unplacedZones: [LutronZone] {
+        zones.filter { fixtures(for: $0.href).isEmpty }
+    }
+
+    var unplacedKeypads: [LutronKeypadDevice] {
+        allWallControls.filter { userStore.keypadPins[$0.href] == nil }
+    }
+
+    /// Unified list of visible rooms (non-hidden native RA3 Areas + custom Dimwit rooms).
+    var allRooms: [DimwitRoom] {
+        let hidden = Set(userStore.hiddenAreaHrefs)
+        var list: [DimwitRoom] = areas
+            .filter { $0.isLeaf && !hidden.contains($0.href) }
+            .map { DimwitRoom(id: $0.href, name: $0.name, isNativeRA3: true) }
+        list.append(contentsOf: userStore.customRooms.map {
+            DimwitRoom(id: $0.id, name: $0.name, isNativeRA3: false)
+        })
+        return list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    var hiddenNativeAreas: [LutronArea] {
+        let hidden = Set(userStore.hiddenAreaHrefs)
+        return areas.filter { $0.isLeaf && hidden.contains($0.href) }
+    }
+
+    func room(byId id: String) -> DimwitRoom? {
+        if let a = areas.first(where: { $0.href == id }) {
+            return DimwitRoom(id: a.href, name: a.name, isNativeRA3: true)
+        }
+        if let c = userStore.customRooms.first(where: { $0.id == id }) {
+            return DimwitRoom(id: c.id, name: c.name, isNativeRA3: false)
+        }
+        return nil
+    }
+
+    func roomId(for zone: LutronZone) -> String {
+        if let ov = userStore.zoneRoomOverrides[zone.href], room(byId: ov) != nil {
+            return ov
+        }
+        return zone.areaHref
+    }
+
+    func roomName(for zone: LutronZone) -> String {
+        let rid = roomId(for: zone)
+        return room(byId: rid)?.name ?? zone.areaName
+    }
+
+    func roomId(for keypad: LutronKeypadDevice) -> String {
+        if let ov = userStore.keypadRoomOverrides[keypad.href], room(byId: ov) != nil {
+            return ov
+        }
+        return keypad.areaHref
+    }
+
+    func roomName(for keypad: LutronKeypadDevice) -> String {
+        let rid = roomId(for: keypad)
+        return room(byId: rid)?.name ?? keypad.areaName
+    }
+
+    /// Map of zoneHref -> target label (e.g. "36%" or "On") currently highlighted by active selection.
+    var highlightedZones: [String: String] {
+        switch selection {
+        case .none:
+            return [:]
+        case .area(let roomId):
+            var map: [String: String] = [:]
+            for z in zones where self.roomId(for: z) == roomId {
+                map[z.href] = "\(zoneLevels[z.href] ?? 0)%"
+            }
+            return map
+        case .zone(let zHref):
+            var map: [String: String] = [:]
+            if let grp = linkedLightGroup(for: zHref) {
+                for h in grp.zoneHrefs {
+                    map[h] = "\(zoneLevels[h] ?? 0)%"
+                }
+            } else {
+                map[zHref] = "\(zoneLevels[zHref] ?? 0)%"
+            }
+            return map
+        case .keypad(let devHref):
+            guard let kp = keypadByHref[devHref] else { return [:] }
+            var map: [String: String] = [:]
+            if let btnHref = selectedButtonHref, let btn = buttonByHref[btnHref], btn.deviceHref == devHref {
+                let pHref = presetHref(for: btn, slot: selectedSlot)
+                if let pHref {
+                    for a in assignmentsByPreset[pHref] ?? [] {
+                        map[a.zoneHref] = a.summaryValue
+                    }
+                }
+            } else {
+                // Highlight every zone controlled by any button on this keypad
+                for btn in kp.buttons {
+                    for pHref in [btn.primaryPresetHref, btn.secondaryPresetHref].compactMap({ $0 }) {
+                        for a in assignmentsByPreset[pHref] ?? [] {
+                            if map[a.zoneHref] == nil {
+                                map[a.zoneHref] = a.summaryValue
+                            }
+                        }
+                    }
+                }
+                for lz in kp.localZoneHrefs where map[lz] == nil {
+                    map[lz] = "Local"
+                }
+            }
+            return map
+        case .behavior(let behId):
+            guard let beh = behaviorById[behId] else { return [:] }
+            var map: [String: String] = [:]
+            for t in beh.targets {
+                map[t.zoneHref] = t.kind == .dimmed ? "\(t.level)%" : (t.switchedOn ? "On" : "Off")
+            }
+            return map
+        }
+    }
+
+    /// Set of keypad device hrefs highlighted by the current selection (e.g. clicking a light or shared class).
+    var highlightedKeypads: Set<String> {
+        switch selection {
+        case .none:
+            return []
+        case .area(let roomId):
+            return Set(primaryKeypads.filter { self.roomId(for: $0) == roomId }.map(\.href))
+        case .keypad(let devHref):
+            var set: Set<String> = [devHref]
+            if let group = mirrorGroup(for: devHref) {
+                for h in group.keypadHrefs { set.insert(h) }
+            }
+            if let btnHref = selectedButtonHref,
+               let ptr = pointer(for: btnHref, slot: selectedSlot) {
+                for otherPtr in userStore.pointers where otherPtr.behaviorId == ptr.behaviorId {
+                    if let otherBtn = buttonByHref[otherPtr.buttonHref] {
+                        set.insert(otherBtn.deviceHref)
+                    }
+                }
+            }
+            return set
+        case .zone(let zHref):
+            var set = Set((controllersByZone[zHref] ?? []).map(\.keypad.href))
+            for kp in keypads where kp.localZoneHrefs.contains(zHref) {
+                set.insert(kp.href)
+            }
+            return set
+        case .behavior(let behId):
+            var set = Set<String>()
+            for ptr in userStore.pointers where ptr.behaviorId == behId {
+                if let btn = buttonByHref[ptr.buttonHref] {
+                    set.insert(btn.deviceHref)
+                }
+            }
+            return set
+        }
+    }
+
+    /// Peer keypads sharing the currently selected button's Shared Scene (for violet arcs on Floor Plan).
+    var sharedScenePeerTags: [String: String] {
+        guard case .keypad(let devHref) = selection,
+              let btnHref = selectedButtonHref,
+              let ptr = pointer(for: btnHref, slot: selectedSlot),
+              let beh = behaviorById[ptr.behaviorId] else {
+            return [:]
+        }
+        var tags: [String: String] = [:]
+        for otherPtr in userStore.pointers where otherPtr.behaviorId == beh.id {
+            guard let otherBtn = buttonByHref[otherPtr.buttonHref],
+                  otherBtn.deviceHref != devHref else { continue }
+            tags[otherBtn.deviceHref] = "Btn \(otherBtn.buttonNumber) · \(beh.name)"
+        }
+        return tags
+    }
+
+    var totalDriftCount: Int {
+        driftedPointers.count + driftedMirrorGroups.count
+    }
+
+    var driftedMirrorGroups: [MirrorDriftReport] {
+        var reports: [MirrorDriftReport] = []
+        for group in userStore.mirrorGroups {
+            let members = group.keypadHrefs.compactMap { keypadByHref[$0] }
+            guard members.count >= 2, let ref = members.first else { continue }
+            for other in members.dropFirst() {
+                let diffs = computeMirrorDiffs(keypadA: ref, keypadB: other)
+                if !diffs.isEmpty {
+                    reports.append(MirrorDriftReport(
+                        group: group,
+                        referenceKeypad: ref,
+                        driftedKeypad: other,
+                        diffs: diffs
+                    ))
+                }
+            }
+        }
+        return reports
+    }
+
+    // MARK: - Mirrored Keypad Helpers
+
+    func mirrorGroup(for keypadHref: String) -> KeypadMirrorGroup? {
+        userStore.mirrorGroups.first { $0.keypadHrefs.contains(keypadHref) }
+    }
+
+    func areKeypadsCompatible(_ a: LutronKeypadDevice, _ b: LutronKeypadDevice) -> Bool {
+        guard a.href != b.href, !a.isPhantom, !b.isPhantom else { return false }
+        let numsA = a.programmedButtons.map(\.buttonNumber).sorted()
+        let numsB = b.programmedButtons.map(\.buttonNumber).sorted()
+        return !numsA.isEmpty && numsA == numsB
+    }
+
+    func compatibleMirrorCandidates(for keypadHref: String) -> [LutronKeypadDevice] {
+        guard let src = keypadByHref[keypadHref] else { return [] }
+        let existingGroup = mirrorGroup(for: keypadHref)
+        return primaryKeypads.filter { other in
+            guard areKeypadsCompatible(src, other) else { return false }
+            if let existingGroup, existingGroup.keypadHrefs.contains(other.href) {
+                return false
+            }
+            // Don't merge two separate existing groups in one step; unmirror first
+            if mirrorGroup(for: other.href) != nil && existingGroup != nil {
+                return false
+            }
+            return true
+        }
+    }
+
+    /// Returns the matching button (same buttonNumber) across all keypads in a mirror group (including itself).
+    func mirroredButtons(for button: LutronButton) -> [LutronButton] {
+        guard let group = mirrorGroup(for: button.deviceHref) else { return [button] }
+        var result: [LutronButton] = []
+        for kpHref in group.keypadHrefs {
+            if let kp = keypadByHref[kpHref],
+               let match = kp.buttons.first(where: { $0.buttonNumber == button.buttonNumber }) {
+                result.append(match)
+            }
+        }
+        return result.isEmpty ? [button] : result
+    }
+
+    func computeMirrorDiffs(keypadA: LutronKeypadDevice, keypadB: LutronKeypadDevice) -> [MirrorButtonDiff] {
+        let mapB = Dictionary(uniqueKeysWithValues: keypadB.buttons.map { ($0.buttonNumber, $0) })
+        var diffs: [MirrorButtonDiff] = []
+
+        for btnA in keypadA.programmedButtons {
+            guard let btnB = mapB[btnA.buttonNumber] else { continue }
+            let engDiff = btnA.displayLabel != btnB.displayLabel
+            let assignsA = btnA.primaryPresetHref.flatMap { assignmentsByPreset[$0] } ?? []
+            let assignsB = btnB.primaryPresetHref.flatMap { assignmentsByPreset[$0] } ?? []
+            let targetsA = assignsA.map { a in
+                BehaviorTarget(
+                    zoneHref: a.zoneHref,
+                    kind: a.kind,
+                    level: a.level ?? 0,
+                    switchedOn: a.switchedOn ?? false,
+                    fadeTime: a.fadeTime,
+                    delayTime: a.delayTime
+                )
+            }
+            let zoneDiffs = computeDrift(expected: targetsA, actual: assignsB)
+            if engDiff || !zoneDiffs.isEmpty {
+                diffs.append(MirrorButtonDiff(
+                    buttonNumber: btnA.buttonNumber,
+                    labelA: btnA.displayLabel,
+                    labelB: btnB.displayLabel,
+                    zoneDiffs: zoneDiffs,
+                    engravingDiffers: engDiff
+                ))
+            }
+        }
+        return diffs
+    }
+
+    /// Initiate the side-by-side safety diff before mirroring two keypads.
+    func requestMirrorLink(sourceHref: String, targetHref: String) {
+        mirrorPickSourceHref = nil
+        guard let kpA = keypadByHref[sourceHref],
+              let kpB = keypadByHref[targetHref],
+              areKeypadsCompatible(kpA, kpB) else { return }
+
+        let existingGroup = mirrorGroup(for: sourceHref) ?? mirrorGroup(for: targetHref)
+        let suggestedName = existingGroup?.name ?? "\(roomName(for: kpA)) & \(roomName(for: kpB)) Twins"
+        let diffs = computeMirrorDiffs(keypadA: kpA, keypadB: kpB)
+
+        pendingMirrorLink = PendingMirrorLink(
+            keypadAHref: sourceHref,
+            keypadBHref: targetHref,
+            existingGroupId: existingGroup?.id,
+            suggestedName: suggestedName,
+            diffs: diffs
+        )
+    }
+
+    /// Execute the confirmed mirror link, copying ALL buttons (lights, fades, engravings, & Scene links) from master -> follower(s).
+    func confirmMirrorLink(
+        masterHref: String,
+        followerHref: String,
+        existingGroupId: UUID?,
+        groupName: String
+    ) async {
+        pendingMirrorLink = nil
+        guard let master = keypadByHref[masterHref],
+              let follower = keypadByHref[followerHref] else { return }
+
+        // 1. Create or update the MirrorGroup
+        let groupId: UUID
+        if let existingId = existingGroupId,
+           let idx = userStore.mirrorGroups.firstIndex(where: { $0.id == existingId }) {
+            if !userStore.mirrorGroups[idx].keypadHrefs.contains(masterHref) {
+                userStore.mirrorGroups[idx].keypadHrefs.append(masterHref)
+            }
+            if !userStore.mirrorGroups[idx].keypadHrefs.contains(followerHref) {
+                userStore.mirrorGroups[idx].keypadHrefs.append(followerHref)
+            }
+            if !groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                userStore.mirrorGroups[idx].name = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            groupId = existingId
+        } else {
+            let palette = ["#22D3EE", "#38BDF8", "#34D399", "#818CF8"]
+            let color = palette[userStore.mirrorGroups.count % palette.count]
+            let newGroup = KeypadMirrorGroup(
+                name: groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "Linked Keypads"
+                    : groupName.trimmingCharacters(in: .whitespacesAndNewlines),
+                keypadHrefs: [masterHref, followerHref],
+                colorHex: color,
+                lastSyncedAt: Date()
+            )
+            userStore.mirrorGroups.append(newGroup)
+            groupId = newGroup.id
+        }
+
+        // 2. Push master's full programming (all slots + engravings + Scene pointers) to all other twins in the group
+        let groupMembers = userStore.mirrorGroups.first(where: { $0.id == groupId })?.keypadHrefs ?? [masterHref, followerHref]
+        let followers = groupMembers.filter { $0 != masterHref }.compactMap { keypadByHref[$0] }
+        await syncKeypadTwinHardware(from: master, to: followers, groupId: groupId)
+        _ = follower
+    }
+
+    func syncKeypadTwinHardware(
+        from master: LutronKeypadDevice,
+        to followers: [LutronKeypadDevice],
+        groupId: UUID
+    ) async {
+        guard let client = leapClient else {
+            lastError = "Not connected to RadioRA 3 processor"
+            return
+        }
+
+        isSyncing = true
+        statusBanner = "Syncing '\(displayName(for: master))' to \(followers.count) linked keypad\(followers.count == 1 ? "" : "s")…"
+        lastError = nil
+        defer {
+            isSyncing = false
+            clearStatusBannerSoon()
+        }
+
+        do {
+            for follower in followers {
+                let followerBtns = Dictionary(uniqueKeysWithValues: follower.buttons.map { ($0.buttonNumber, $0) })
+                for mBtn in master.programmedButtons {
+                    guard let fBtn = followerBtns[mBtn.buttonNumber] else { continue }
+
+                    // Mirror Engraving if different
+                    if fBtn.engraving != mBtn.engraving {
+                        try await LEAPSyncEngine.updateButtonEngraving(client: client, button: fBtn, newText: mBtn.engraving)
+                        updateLocalButtonEngraving(deviceHref: follower.href, buttonHref: fBtn.href, text: mBtn.engraving)
+                    }
+
+                    // Mirror Primary & Secondary preset assignments + Shared Scene links
+                    for slot in [PresetSlot.primary, PresetSlot.secondary] {
+                        if let mPtr = pointer(for: mBtn.href, slot: slot) {
+                            let fKey = "\(fBtn.href)::\(slot.rawValue)"
+                            userStore.pointers.removeAll { $0.id == fKey }
+                            userStore.pointers.append(ButtonPointer(
+                                buttonHref: fBtn.href,
+                                slot: slot,
+                                behaviorId: mPtr.behaviorId,
+                                lastSyncedAt: Date()
+                            ))
+                        } else {
+                            let fKey = "\(fBtn.href)::\(slot.rawValue)"
+                            userStore.pointers.removeAll { $0.id == fKey }
+                        }
+
+                        guard let mPreset = presetHref(for: mBtn, slot: slot),
+                              let fPreset = presetHref(for: fBtn, slot: slot) else { continue }
+                        let mAssigns = assignmentsByPreset[mPreset] ?? []
+                        let desired = mAssigns.map { a in
+                            BehaviorTarget(
+                                zoneHref: a.zoneHref,
+                                kind: a.kind,
+                                level: a.level ?? 0,
+                                switchedOn: a.switchedOn ?? false,
+                                fadeTime: a.fadeTime,
+                                delayTime: a.delayTime
+                            )
+                        }
+                        let fCurrent = assignmentsByPreset[fPreset] ?? []
+                        let synced = try await LEAPSyncEngine.syncPreset(
+                            client: client,
+                            presetHref: fPreset,
+                            desiredTargets: desired,
+                            currentAssignments: fCurrent
+                        )
+                        assignmentsByPreset[fPreset] = synced
+                    }
+                }
+            }
+
+            if let gIdx = userStore.mirrorGroups.firstIndex(where: { $0.id == groupId }) {
+                userStore.mirrorGroups[gIdx].lastSyncedAt = Date()
+            }
+            rebuildIndices()
+            saveUserStore()
+            saveSystemCache()
+            statusBanner = "Linked keypads synced on RA3"
+        } catch {
+            lastError = error.localizedDescription
+            statusBanner = nil
+        }
+    }
+
+    func unmirrorKeypad(_ keypadHref: String) {
+        guard let idx = userStore.mirrorGroups.firstIndex(where: { $0.keypadHrefs.contains(keypadHref) }) else { return }
+        userStore.mirrorGroups[idx].keypadHrefs.removeAll { $0 == keypadHref }
+        if userStore.mirrorGroups[idx].keypadHrefs.count < 2 {
+            userStore.mirrorGroups.remove(at: idx)
+        }
+        rebuildIndices()
+        saveUserStore()
+        statusBanner = "Keypad unlinked"
+        clearStatusBannerSoon()
+    }
+
+    func renameMirrorGroup(_ id: UUID, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let idx = userStore.mirrorGroups.firstIndex(where: { $0.id == id }) else { return }
+        userStore.mirrorGroups[idx].name = trimmed
+        saveUserStore()
+    }
+
+    /// Initiate safe side-by-side diff before linking a button to an existing Shared Scene or another button.
+    func requestButtonLink(button: LutronButton, slot: PresetSlot, toBehaviorId behaviorId: UUID) {
+        guard let beh = behaviorById[behaviorId],
+              let pHref = presetHref(for: button, slot: slot) else { return }
+        let actuals = assignmentsByPreset[pHref] ?? []
+        let diffs = computeDrift(expected: beh.targets, actual: actuals)
+        if diffs.isEmpty {
+            // Already identical — link silently with zero friction!
+            Task { await linkButton(button: button, slot: slot, to: behaviorId) }
+        } else {
+            pendingButtonLink = PendingButtonLink(
+                buttonHref: button.href,
+                slot: slot,
+                targetBehaviorId: behaviorId,
+                targetPeerButtonHref: nil,
+                suggestedSceneName: beh.name,
+                diffs: diffs
+            )
+        }
+    }
+
+    /// All *other* physical buttons linked to the same button group as (buttonHref, slot).
+    func linkedPeerButtons(for buttonHref: String, slot: PresetSlot) -> [(pointer: ButtonPointer, button: LutronButton, keypad: LutronKeypadDevice)] {
+        guard let ptr = pointer(for: buttonHref, slot: slot) else { return [] }
+        return userStore.pointers
+            .filter { $0.behaviorId == ptr.behaviorId && !($0.buttonHref == buttonHref && $0.slot == slot) }
+            .compactMap { other in
+                guard let b = buttonByHref[other.buttonHref],
+                      let kp = keypadByHref[b.deviceHref] else { return nil }
+                return (other, b, kp)
+            }
+    }
+
+    /// Unified in-place save for ANY button (independent, mirrored, or linked across rooms!).
+    /// Automatically expands Linked Lights and pushes diffs to every linked button & mirrored twin on RA3 hardware.
+    func saveButtonTargetsInPlace(button: LutronButton, slot: PresetSlot, targets: [BehaviorTarget]) async {
+        let expanded = expandLinkedLightTargets(targets)
+
+        if let ptr = pointer(for: button.href, slot: slot), var beh = behaviorById[ptr.behaviorId] {
+            beh.targets = expanded
+            await saveBehaviorAndPushAll(beh)
+        } else {
+            await saveStandalonePreset(button: button, slot: slot, targets: expanded)
+        }
+    }
+
+    /// Initiate safe side-by-side diff before linking two buttons directly together (no "Shared Scene" middleman!).
+    func requestDirectButtonToButtonLink(button: LutronButton, slot: PresetSlot, peerButton: LutronButton) {
+        // If both are already in the exact same group, nothing to do
+        if let myPtr = pointer(for: button.href, slot: slot),
+           let peerPtr = pointer(for: peerButton.href, slot: .primary),
+           myPtr.behaviorId == peerPtr.behaviorId {
+            return
+        }
+
+        let myAssigns = presetHref(for: button, slot: slot).flatMap { assignmentsByPreset[$0] } ?? []
+        let peerAssigns = peerButton.primaryPresetHref.flatMap { assignmentsByPreset[$0] } ?? []
+        let peerTargets = peerAssigns.map { a in
+            BehaviorTarget(
+                zoneHref: a.zoneHref,
+                kind: a.kind,
+                level: a.level ?? 0,
+                switchedOn: a.switchedOn ?? false,
+                fadeTime: a.fadeTime,
+                delayTime: a.delayTime
+            )
+        }
+        let diffs = computeDrift(expected: peerTargets, actual: myAssigns)
+        let suggested = button.displayLabel.hasPrefix("Button ") ? peerButton.displayLabel : button.displayLabel
+
+        let existingBehId = pointer(for: peerButton.href, slot: .primary)?.behaviorId
+            ?? pointer(for: button.href, slot: slot)?.behaviorId
+
+        if diffs.isEmpty {
+            // Already identical — link silently with zero friction!
+            Task {
+                await confirmButtonLink(
+                    pending: PendingButtonLink(
+                        buttonHref: button.href,
+                        slot: slot,
+                        targetBehaviorId: existingBehId,
+                        targetPeerButtonHref: peerButton.href,
+                        suggestedSceneName: suggested,
+                        diffs: []
+                    ),
+                    keepCurrentButtonLights: true,
+                    sceneName: suggested
+                )
+            }
+        } else {
+            pendingButtonLink = PendingButtonLink(
+                buttonHref: button.href,
+                slot: slot,
+                targetBehaviorId: existingBehId,
+                targetPeerButtonHref: peerButton.href,
+                suggestedSceneName: suggested,
+                diffs: diffs
+            )
+        }
+    }
+
+    func confirmButtonLink(
+        pending: PendingButtonLink,
+        keepCurrentButtonLights: Bool,
+        sceneName: String
+    ) async {
+        pendingButtonLink = nil
+        guard let btn = buttonByHref[pending.buttonHref] else { return }
+
+        if let peerHref = pending.targetPeerButtonHref, let peer = buttonByHref[peerHref] {
+            let finalName = sceneName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? pending.suggestedSceneName
+                : sceneName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            // Reuse existing link group if either button already belongs to one; otherwise create behind the scenes
+            let groupId: UUID
+            if let existingId = pending.targetBehaviorId, behaviorById[existingId] != nil {
+                groupId = existingId
+            } else {
+                let beh = promoteButtonToBehavior(
+                    button: keepCurrentButtonLights ? btn : peer,
+                    slot: keepCurrentButtonLights ? pending.slot : .primary,
+                    name: finalName
+                )
+                groupId = beh.id
+            }
+
+            // Link BOTH buttons (and all their mirrored twins!) into this group
+            for mBtn in mirroredButtons(for: btn) {
+                let key = "\(mBtn.href)::\(pending.slot.rawValue)"
+                userStore.pointers.removeAll { $0.id == key }
+                userStore.pointers.append(ButtonPointer(buttonHref: mBtn.href, slot: pending.slot, behaviorId: groupId, lastSyncedAt: nil))
+            }
+            for mPeer in mirroredButtons(for: peer) {
+                let key = "\(mPeer.href)::\(PresetSlot.primary.rawValue)"
+                userStore.pointers.removeAll { $0.id == key }
+                userStore.pointers.append(ButtonPointer(buttonHref: mPeer.href, slot: .primary, behaviorId: groupId, lastSyncedAt: nil))
+            }
+            rebuildIndices()
+            saveUserStore()
+
+            // Choose winning button's lights and push to EVERY linked button in the group!
+            let winnerPreset = keepCurrentButtonLights
+                ? presetHref(for: btn, slot: pending.slot)
+                : peer.primaryPresetHref
+            let winnerAssigns = winnerPreset.flatMap { assignmentsByPreset[$0] } ?? []
+            if var beh = behaviorById[groupId] {
+                beh.targets = winnerAssigns.map { a in
+                    BehaviorTarget(
+                        zoneHref: a.zoneHref,
+                        kind: a.kind,
+                        level: a.level ?? 0,
+                        switchedOn: a.switchedOn ?? false,
+                        fadeTime: a.fadeTime,
+                        delayTime: a.delayTime
+                    )
+                }
+                await saveBehaviorAndPushAll(beh)
+            }
+            return
+        }
+
+        if let behId = pending.targetBehaviorId, var beh = behaviorById[behId] {
+            if keepCurrentButtonLights {
+                let assigns = presetHref(for: btn, slot: pending.slot).flatMap { assignmentsByPreset[$0] } ?? []
+                beh.targets = assigns.map { a in
+                    BehaviorTarget(
+                        zoneHref: a.zoneHref,
+                        kind: a.kind,
+                        level: a.level ?? 0,
+                        switchedOn: a.switchedOn ?? false,
+                        fadeTime: a.fadeTime,
+                        delayTime: a.delayTime
+                    )
+                }
+                for mBtn in mirroredButtons(for: btn) {
+                    let key = "\(mBtn.href)::\(pending.slot.rawValue)"
+                    userStore.pointers.removeAll { $0.id == key }
+                    userStore.pointers.append(ButtonPointer(buttonHref: mBtn.href, slot: pending.slot, behaviorId: behId, lastSyncedAt: nil))
+                }
+                rebuildIndices()
+                saveUserStore()
+                await saveBehaviorAndPushAll(beh)
+            } else {
+                await linkButton(button: btn, slot: pending.slot, to: behId)
+            }
+        }
+    }
+
+    private func updateLocalButtonEngraving(deviceHref: String, buttonHref: String, text: String) {
+        for kIdx in keypads.indices where keypads[kIdx].href == deviceHref {
+            for bIdx in keypads[kIdx].buttons.indices where keypads[kIdx].buttons[bIdx].href == buttonHref {
+                keypads[kIdx].buttons[bIdx].engraving = text
+            }
+        }
+    }
+
+    // MARK: - Persistence & Seed Import
+
+    private func loadLocalStoresSync() {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        if let data = try? Data(contentsOf: userStoreURL),
+           let store = try? decoder.decode(DimwitUserStore.self, from: data) {
+            self.userStore = store
+        }
+
+        if let data = try? Data(contentsOf: systemCacheURL),
+           let snap = try? decoder.decode(CachedSystemSnapshot.self, from: data) {
+            self.projectName = snap.projectName
+            self.projectModifiedTimestamp = snap.projectModifiedTimestamp
+            self.areas = snap.areas
+            self.zones = snap.zones
+            self.keypads = snap.keypads
+            self.assignmentsByPreset = snap.assignmentsByPreset
+            self.zoneLevels = snap.zoneLevels
+        }
+
+        // Import workspace seed assignments if our cache doesn't have assignments yet
+        if assignmentsByPreset.isEmpty {
+            importSeedAssignmentsIfPresent()
+        }
+    }
+
+    @discardableResult
+    func importSeedAssignmentsIfPresent() -> Bool {
+        guard FileManager.default.fileExists(atPath: localSeedAssignmentsURL.path),
+              let data = try? Data(contentsOf: localSeedAssignmentsURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let byPresetRaw = json["by_preset"] as? [String: [[String: Any]]] else {
+            return false
+        }
+
+        var parsedMap: [String: [PresetAssignment]] = [:]
+        for (presetHref, items) in byPresetRaw {
+            var arr: [PresetAssignment] = []
+            for item in items {
+                guard let href = item["href"] as? String,
+                      let zoneHref = (item["AssignableResource"] as? [String: Any])?["href"] as? String else {
+                    continue
+                }
+                if href.contains("dimmedlevelassignment") {
+                    let level = item["Level"] as? Int ?? 0
+                    let fade = (item["FadeTime"] as? String) ?? "\(item["FadeTime"] ?? "2")"
+                    let delay = (item["DelayTime"] as? String) ?? "\(item["DelayTime"] ?? "0")"
+                    arr.append(PresetAssignment(
+                        href: href,
+                        presetHref: presetHref,
+                        zoneHref: zoneHref,
+                        kind: .dimmed,
+                        level: level,
+                        switchedOn: nil,
+                        fadeTime: fade,
+                        delayTime: delay
+                    ))
+                } else if href.contains("switchedlevelassignment") {
+                    let sw = ((item["SwitchedLevel"] as? String) ?? "Off").lowercased() == "on"
+                    let delay = (item["DelayTime"] as? String) ?? "\(item["DelayTime"] ?? "0")"
+                    arr.append(PresetAssignment(
+                        href: href,
+                        presetHref: presetHref,
+                        zoneHref: zoneHref,
+                        kind: .switched,
+                        level: nil,
+                        switchedOn: sw,
+                        fadeTime: "0",
+                        delayTime: delay
+                    ))
+                }
+            }
+            if !arr.isEmpty {
+                parsedMap[presetHref] = arr
+            }
+        }
+
+        if !parsedMap.isEmpty {
+            self.assignmentsByPreset = parsedMap
+            rebuildIndices()
+            if userStore.floorPlanRoomLinks.isEmpty && !areas.isEmpty {
+                _ = autoConnectFloorPlanRooms(silent: true)
+            }
+            saveSystemCache()
+            return true
+        }
+        return false
+    }
+
+    func saveUserStore() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(userStore) {
+            try? data.write(to: userStoreURL, options: .atomic)
+        }
+    }
+
+    func saveSystemCache() {
+        let snap = CachedSystemSnapshot(
+            host: userStore.host,
+            projectName: projectName,
+            projectModifiedTimestamp: projectModifiedTimestamp,
+            areas: areas,
+            zones: zones,
+            keypads: keypads,
+            assignmentsByPreset: assignmentsByPreset,
+            zoneLevels: zoneLevels,
+            cachedAt: Date()
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(snap) {
+            try? data.write(to: systemCacheURL, options: .atomic)
+        }
+    }
+
+    // MARK: - O(1) Index Builder & Drift Engine
+
+    func rebuildIndices() {
+        zoneByHref = Dictionary(uniqueKeysWithValues: zones.map { ($0.href, $0) })
+        keypadByHref = Dictionary(uniqueKeysWithValues: keypads.map { ($0.href, $0) })
+
+        var btns: [String: LutronButton] = [:]
+        for kp in keypads {
+            for b in kp.buttons {
+                btns[b.href] = b
+            }
+        }
+        buttonByHref = btns
+
+        behaviorById = Dictionary(uniqueKeysWithValues: userStore.behaviors.map { ($0.id, $0) })
+        pointerByKey = Dictionary(uniqueKeysWithValues: userStore.pointers.map { ($0.id, $0) })
+
+        // Reverse index: zoneHref -> every button controlling it
+        var ctrl: [String: [ControllingButtonRef]] = [:]
+        for kp in keypads where !kp.isPhantom || showPhantomKeypads {
+            for btn in kp.buttons {
+                let slots: [(PresetSlot, String?)] = [
+                    (.primary, btn.primaryPresetHref),
+                    (.secondary, btn.secondaryPresetHref)
+                ]
+                for (slot, maybePreset) in slots {
+                    guard let pHref = maybePreset else { continue }
+                    let linkedBehId = pointerByKey["\(btn.href)::\(slot.rawValue)"]?.behaviorId
+                    for assign in assignmentsByPreset[pHref] ?? [] {
+                        ctrl[assign.zoneHref, default: []].append(
+                            ControllingButtonRef(
+                                keypad: kp,
+                                button: btn,
+                                slot: slot,
+                                assignment: assign,
+                                linkedBehaviorId: linkedBehId
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        controllersByZone = ctrl
+
+        // Drift detection: compare each linked button's live preset assignments against its OOP LightingBehavior
+        var syncMap: [String: ButtonSyncState] = [:]
+        for ptr in userStore.pointers {
+            guard let btn = buttonByHref[ptr.buttonHref],
+                  let beh = behaviorById[ptr.behaviorId],
+                  let pHref = presetHref(for: btn, slot: ptr.slot) else {
+                continue
+            }
+            let actuals = assignmentsByPreset[pHref] ?? []
+            let diffs = computeDrift(expected: beh.targets, actual: actuals)
+            if diffs.isEmpty {
+                syncMap[ptr.id] = .inSync(behaviorId: beh.id)
+            } else {
+                syncMap[ptr.id] = .drifted(behaviorId: beh.id, diffs: diffs)
+            }
+        }
+        syncStateByKey = syncMap
+    }
+
+    func computeDrift(expected: [BehaviorTarget], actual: [PresetAssignment]) -> [DriftDetail] {
+        let expMap = Dictionary(uniqueKeysWithValues: expected.map { ($0.zoneHref, $0) })
+        let actMap = Dictionary(uniqueKeysWithValues: actual.map { ($0.zoneHref, $0) })
+        let allZoneHrefs = Set(expMap.keys).union(actMap.keys).sorted()
+
+        var diffs: [DriftDetail] = []
+        for zh in allZoneHrefs {
+            let e = expMap[zh]
+            let a = actMap[zh]
+            switch (e, a) {
+            case (let exp?, let act?):
+                if !exp.matches(act) {
+                    let expStr = exp.kind == .dimmed ? "\(exp.level)% (\(exp.fadeTime)s)" : (exp.switchedOn ? "On" : "Off")
+                    let actStr = act.kind == .dimmed ? "\(act.level ?? 0)% (\(act.fadeTime)s)" : ((act.switchedOn ?? false) ? "On" : "Off")
+                    diffs.append(DriftDetail(zoneHref: zh, expected: expStr, actual: actStr))
+                }
+            case (let exp?, nil):
+                let expStr = exp.kind == .dimmed ? "\(exp.level)%" : (exp.switchedOn ? "On" : "Off")
+                diffs.append(DriftDetail(zoneHref: zh, expected: expStr, actual: nil))
+            case (nil, let act?):
+                diffs.append(DriftDetail(zoneHref: zh, expected: nil, actual: act.summaryValue))
+            case (nil, nil):
+                break
+            }
+        }
+        return diffs
+    }
+
+    func presetHref(for button: LutronButton, slot: PresetSlot) -> String? {
+        switch slot {
+        case .primary: return button.primaryPresetHref
+        case .secondary: return button.secondaryPresetHref
+        }
+    }
+
+    func syncState(for buttonHref: String, slot: PresetSlot) -> ButtonSyncState {
+        syncStateByKey["\(buttonHref)::\(slot.rawValue)"] ?? .unlinked
+    }
+
+    func pointer(for buttonHref: String, slot: PresetSlot) -> ButtonPointer? {
+        pointerByKey["\(buttonHref)::\(slot.rawValue)"]
+    }
+
+    func linkedButtons(for behaviorId: UUID) -> [(pointer: ButtonPointer, button: LutronButton, keypad: LutronKeypadDevice, state: ButtonSyncState)] {
+        userStore.pointers
+            .filter { $0.behaviorId == behaviorId }
+            .compactMap { ptr in
+                guard let btn = buttonByHref[ptr.buttonHref],
+                      let kp = keypadByHref[btn.deviceHref] else { return nil }
+                return (ptr, btn, kp, syncStateByKey[ptr.id] ?? .unlinked)
+            }
+    }
+
+    // MARK: - Live LEAP Connection & Sync
+
+    func connectAndSync() async {
+        let hostTrimmed = userStore.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !hostTrimmed.isEmpty else {
+            connectionState = .disconnected
+            return
+        }
+        let certsPath = userStore.certsDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        let certsURL = certsPath.isEmpty
+            ? appSupportDir.appendingPathComponent("certs", isDirectory: true)
+            : URL(fileURLWithPath: certsPath)
+        let client = LEAPClient(host: hostTrimmed, port: 8081, certsDirectory: certsURL)
+        self.leapClient = client
+
+        await client.setHandlers(
+            onZoneLevels: { [weak self] updates in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.handleIncomingZoneLevels(updates)
+                }
+            },
+            onAreaOccupancy: { [weak self] updates in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    for (areaHref, status) in updates {
+                        self.areaOccupancy[areaHref] = status
+                    }
+                }
+            },
+            onButtonEvent: { [weak self] buttonHref, eventType in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if eventType == "Press" {
+                        self.handlePhysicalButtonPress(buttonHref: buttonHref)
+                    }
+                }
+            },
+            onStateChange: { [weak self] state in
+                Task { @MainActor [weak self] in
+                    self?.connectionState = state
+                }
+            }
+        )
+
+        do {
+            _ = try await client.connect()
+            await syncFromProcessor(forceAssignmentRefresh: false)
+        } catch {
+            self.connectionState = .error(error.localizedDescription)
+            self.lastError = error.localizedDescription
+        }
+    }
+
+    func syncFromProcessor(forceAssignmentRefresh: Bool = true) async {
+        guard let client = leapClient else { return }
+        isSyncing = true
+        lastError = nil
+        defer { isSyncing = false }
+
+        do {
+            let previousTimestamp = projectModifiedTimestamp
+            let topo = try await LEAPSyncEngine.fetchTopology(client: client)
+            self.projectName = topo.projectName
+            self.projectModifiedTimestamp = topo.projectModifiedTimestamp
+            self.areas = topo.areas
+            self.zones = topo.zones
+            self.keypads = topo.keypads
+            for (k, v) in topo.zoneLevels {
+                self.zoneLevels[k] = v
+            }
+
+            // Pick up seed assignments if the background indexer just finished!
+            if assignmentsByPreset.isEmpty {
+                importSeedAssignmentsIfPresent()
+            }
+
+            let timestampChanged = previousTimestamp != nil && previousTimestamp != topo.projectModifiedTimestamp
+            if forceAssignmentRefresh || timestampChanged {
+                statusBanner = "Verifying button presets…"
+                var updated = await LEAPSyncEngine.refreshKnownAssignments(client: client, knownByPreset: assignmentsByPreset)
+                if timestampChanged || forceAssignmentRefresh {
+                    updated = await LEAPSyncEngine.scanRuntimeAssignments(client: client, existing: updated, maxScanCount: 120)
+                }
+                self.assignmentsByPreset = updated
+                statusBanner = nil
+            }
+
+            rebuildIndices()
+            if userStore.floorPlanRoomLinks.isEmpty && !areas.isEmpty {
+                _ = autoConnectFloorPlanRooms(silent: true)
+            }
+            saveSystemCache()
+
+            // Subscribe to physical wall button presses & live room occupancy (motion sensors!)
+            let sensors = self.keypads.filter(\.isOccupancySensor)
+            Task.detached { [weak self, keypads = self.primaryKeypads, sensors] in
+                _ = try? await client.subscribe("/area/status", timeout: 4.0)
+                _ = try? await client.read("/area/status", timeout: 4.0)
+                for s in sensors {
+                    if let st = try? await client.readDeviceStatus(deviceHref: s.href) {
+                        await MainActor.run { [weak self] in
+                            if let a = st.availability { self?.sensorAvailability[s.href] = a }
+                            if let b = st.batteryState { self?.sensorBattery[s.href] = b }
+                        }
+                    }
+                }
+                for kp in keypads {
+                    for btn in kp.buttons where btn.primaryPresetHref != nil {
+                        _ = try? await client.subscribe("\(btn.href)/status/event", timeout: 3.0)
+                    }
+                }
+            }
+
+            // If drift detected on sync, surface it clearly
+            if totalDriftCount > 0 {
+                statusBanner = "\(totalDriftCount) item(s) changed outside Dimwit"
+            }
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    private func handlePhysicalButtonPress(buttonHref: String) {
+        guard let btn = buttonByHref[buttonHref] else { return }
+        lastPressedButtonHref = buttonHref
+        lastPressedKeypadHref = btn.deviceHref
+        lastPressedTimestamp = Date()
+
+        pulseClearTask?.cancel()
+        pulseClearTask = Task {
+            try? await Task.sleep(for: .seconds(2.2))
+            if !Task.isCancelled {
+                self.lastPressedKeypadHref = nil
+                self.lastPressedButtonHref = nil
+            }
+        }
+    }
+
+    // MARK: - Instant Optimistic Live Lighting Control (with Linked Light Mirroring!)
+
+    private func handleIncomingZoneLevels(_ updates: [String: Int]) {
+        let now = Date()
+        var changedZones: [(String, Int)] = []
+        for (href, lvl) in updates {
+            let prev = zoneLevels[href]
+            zoneLevels[href] = lvl
+            if prev != nil && prev != lvl {
+                changedZones.append((href, lvl))
+            }
+        }
+
+        // Only mirror single-zone or explicit physical/app updates (not initial 48-zone bulk snapshot!)
+        guard changedZones.count <= 4, let client = leapClient else { return }
+
+        for (srcHref, newLevel) in changedZones {
+            guard let group = linkedLightGroup(for: srcHref) else { continue }
+            if let suppressUntil = linkedGroupSuppressUntil[group.id], now < suppressUntil {
+                continue
+            }
+            let peersToSync = group.zoneHrefs.filter { peerHref in
+                peerHref != srcHref && (zoneLevels[peerHref] ?? -1) != newLevel
+            }
+            guard !peersToSync.isEmpty else { continue }
+
+            // Suppress feedback echoes for 750ms while peers settle
+            linkedGroupSuppressUntil[group.id] = now.addingTimeInterval(0.75)
+            for peerHref in peersToSync {
+                zoneLevels[peerHref] = newLevel
+                let isDimmed = zoneByHref[peerHref]?.isDimmed ?? true
+                Task {
+                    try? await client.setZoneLevel(zoneHref: peerHref, level: newLevel, isDimmed: isDimmed)
+                }
+            }
+        }
+    }
+
+    func setLiveZoneLevel(_ zoneHref: String, level: Int, immediate: Bool = false) {
+        let clamped = max(0, min(100, level))
+
+        // Expand to all zones in the Linked Load Group so paired fixtures move together.
+        let targetHrefs: [String]
+        if let group = linkedLightGroup(for: zoneHref) {
+            linkedGroupSuppressUntil[group.id] = Date().addingTimeInterval(0.75)
+            targetHrefs = group.zoneHrefs
+        } else {
+            targetHrefs = [zoneHref]
+        }
+
+        for href in targetHrefs {
+            zoneLevels[href] = clamped
+        }
+
+        guard let client = leapClient else { return }
+
+        for href in targetHrefs {
+            let isDimmed = zoneByHref[href]?.isDimmed ?? true
+            let now = Date()
+            let lastSent = lastDimSentAt[href] ?? .distantPast
+            if immediate || now.timeIntervalSince(lastSent) >= 0.055 {
+                lastDimSentAt[href] = now
+                dimThrottleTasks[href]?.cancel()
+                Task {
+                    try? await client.setZoneLevel(zoneHref: href, level: clamped, isDimmed: isDimmed)
+                }
+            } else {
+                dimThrottleTasks[href]?.cancel()
+                dimThrottleTasks[href] = Task {
+                    try? await Task.sleep(for: .milliseconds(55))
+                    guard !Task.isCancelled else { return }
+                    self.lastDimSentAt[href] = Date()
+                    try? await client.setZoneLevel(zoneHref: href, level: clamped, isDimmed: isDimmed)
+                }
+            }
+        }
+    }
+
+    // MARK: - Linked Lights (2+ circuits behaving as 1 unified light)
+
+    func linkedLightGroup(for zoneHref: String) -> LinkedLightGroup? {
+        userStore.linkedLightGroups.first { $0.zoneHrefs.contains(zoneHref) }
+    }
+
+    /// Canonical representative zoneHref for a zone (returns the first member of its LinkedLightGroup if linked).
+    func primaryZoneHref(for zoneHref: String) -> String {
+        linkedLightGroup(for: zoneHref)?.zoneHrefs.first ?? zoneHref
+    }
+
+    /// True if this zone is a non-primary member of a LinkedLightGroup (so unified lists show the group once).
+    func isSecondaryLinkedZone(_ zoneHref: String) -> Bool {
+        guard let grp = linkedLightGroup(for: zoneHref), let first = grp.zoneHrefs.first else { return false }
+        return zoneHref != first
+    }
+
+    /// Deduplicated light list: 1 entry per unlinked light, 1 entry per LinkedLightGroup.
+    var displayZones: [LutronZone] {
+        zones.filter { !isSecondaryLinkedZone($0.href) }
+    }
+
+    /// User-facing light name: returns the combined group name when linked, or the RA3 zone name when unlinked.
+    func lightDisplayName(for zone: LutronZone) -> String {
+        linkedLightGroup(for: zone.href)?.name ?? zone.name
+    }
+
+    /// Full display name ("Room · Light Name"), using the combined group name when linked.
+    func lightFullDisplayName(for zone: LutronZone) -> String {
+        "\(roomName(for: zone)) · \(lightDisplayName(for: zone))"
+    }
+
+    /// All physical floor-plan fixtures across this light (or across all member circuits if linked).
+    func combinedFixtures(for zoneHref: String) -> [(zoneHref: String, fixture: ZoneFixture)] {
+        let hrefs = linkedLightGroup(for: zoneHref)?.zoneHrefs ?? [zoneHref]
+        var out: [(String, ZoneFixture)] = []
+        for h in hrefs {
+            for fx in fixtures(for: h) {
+                out.append((h, fx))
+            }
+        }
+        return out
+    }
+
+    /// All hardwired wall dimmers / hybrid keypads controlling this light (or any member circuit if linked).
+    func combinedHardwiredControls(for zoneHref: String) -> [LutronKeypadDevice] {
+        let hrefs = Set(linkedLightGroup(for: zoneHref)?.zoneHrefs ?? [zoneHref])
+        return allWallControls.filter { ctrl in
+            ctrl.localZoneHrefs.contains { hrefs.contains($0) }
+        }
+    }
+
+    /// Deduplicated keypad buttons controlling this light (or any member circuit if linked).
+    func combinedControllers(for zoneHref: String) -> [ControllingButtonRef] {
+        let hrefs = linkedLightGroup(for: zoneHref)?.zoneHrefs ?? [zoneHref]
+        var seen = Set<String>()
+        var out: [ControllingButtonRef] = []
+        for h in hrefs {
+            for ref in controllersByZone[h] ?? [] {
+                let key = "\(ref.button.href)::\(ref.slot.rawValue)"
+                if seen.insert(key).inserted {
+                    out.append(ref)
+                }
+            }
+        }
+        return out
+    }
+
+    /// Collapse member circuits of any LinkedLightGroup into ONE representative target (keyed by primaryZoneHref),
+    /// returning a mismatch note map (primaryZoneHref -> "100% / 50%") if members currently differ on hardware.
+    func collapseLinkedLightTargets(_ targets: [BehaviorTarget]) -> (targets: [BehaviorTarget], mismatchNotes: [String: String]) {
+        var byPrimary: [String: [BehaviorTarget]] = [:]
+        var orderedPrimaries: [String] = []
+        for t in targets {
+            let pHref = primaryZoneHref(for: t.zoneHref)
+            if byPrimary[pHref] == nil {
+                orderedPrimaries.append(pHref)
+            }
+            byPrimary[pHref, default: []].append(t)
+        }
+
+        var collapsed: [BehaviorTarget] = []
+        var mismatches: [String: String] = [:]
+
+        for pHref in orderedPrimaries {
+            guard let list = byPrimary[pHref], let first = list.first else { continue }
+            var rep = list.first(where: { $0.zoneHref == pHref }) ?? first
+            rep.zoneHref = pHref
+            collapsed.append(rep)
+
+            if let grp = linkedLightGroup(for: pHref) {
+                let map = Dictionary(uniqueKeysWithValues: list.map { ($0.zoneHref, $0) })
+                let allPresent = grp.zoneHrefs.allSatisfy { map[$0] != nil }
+                let allMatch = list.allSatisfy { t in
+                    t.kind == rep.kind && t.level == rep.level && t.switchedOn == rep.switchedOn
+                }
+                if !allPresent || !allMatch {
+                    let parts = grp.zoneHrefs.map { zh -> String in
+                        guard let t = map[zh] else { return "not set" }
+                        return t.kind == .dimmed ? "\(t.level)%" : (t.switchedOn ? "On" : "Off")
+                    }
+                    mismatches[pHref] = parts.joined(separator: " / ")
+                }
+            }
+        }
+
+        return (collapsed, mismatches)
+    }
+
+    func unlinkLightGroup(_ groupId: UUID) {
+        userStore.linkedLightGroups.removeAll { $0.id == groupId }
+        saveUserStore()
+        statusBanner = "Lights unlinked"
+        clearStatusBannerSoon()
+    }
+
+    func compatibleLinkedLightCandidates(for zoneHref: String) -> [LutronZone] {
+        guard let src = zoneByHref[zoneHref] else { return [] }
+        let existingGroup = linkedLightGroup(for: zoneHref)
+        return zones.filter { other in
+            guard other.href != zoneHref, other.isDimmed == src.isDimmed else { return false }
+            if let existingGroup, existingGroup.zoneHrefs.contains(other.href) { return false }
+            if existingGroup != nil && linkedLightGroup(for: other.href) != nil { return false }
+            return true
+        }
+    }
+
+    func linkLights(sourceHref: String, partnerHref: String) {
+        lightLinkPickSourceHref = nil
+        guard let zA = zoneByHref[sourceHref],
+              let zB = zoneByHref[partnerHref],
+              zA.isDimmed == zB.isDimmed else { return }
+
+        let group: LinkedLightGroup
+        if let existing = linkedLightGroup(for: sourceHref),
+           let idx = userStore.linkedLightGroups.firstIndex(where: { $0.id == existing.id }) {
+            if !userStore.linkedLightGroups[idx].zoneHrefs.contains(partnerHref) {
+                userStore.linkedLightGroups[idx].zoneHrefs.append(partnerHref)
+            }
+            group = userStore.linkedLightGroups[idx]
+        } else if let existing = linkedLightGroup(for: partnerHref),
+                  let idx = userStore.linkedLightGroups.firstIndex(where: { $0.id == existing.id }) {
+            if !userStore.linkedLightGroups[idx].zoneHrefs.contains(sourceHref) {
+                userStore.linkedLightGroups[idx].zoneHrefs.append(sourceHref)
+            }
+            group = userStore.linkedLightGroups[idx]
+        } else {
+            let suggestedName = suggestLinkedLightName(zA.name, zB.name)
+            let palette = ["#F59E0B", "#FB923C", "#FACC15", "#34D399"]
+            let col = palette[userStore.linkedLightGroups.count % palette.count]
+            let created = LinkedLightGroup(name: suggestedName, zoneHrefs: [sourceHref, partnerHref], colorHex: col)
+            userStore.linkedLightGroups.append(created)
+            group = created
+        }
+
+        saveUserStore()
+
+        // Keep selection anchored on the canonical primary member so the unified view opens immediately
+        if case .zone(let sel) = selection, group.zoneHrefs.contains(sel), let first = group.zoneHrefs.first {
+            selection = .zone(first)
+        }
+
+        // Immediately sync live brightness so both lights match right away
+        if let srcLvl = zoneLevels[sourceHref] {
+            setLiveZoneLevel(sourceHref, level: srcLvl, immediate: true)
+        }
+
+        // Audit all existing keypad buttons to see if any button only controls one of the linked lights!
+        let mismatches = auditButtons(for: group)
+        if !mismatches.isEmpty {
+            pendingLinkedLightAudit = PendingLinkedLightAudit(group: group, mismatches: mismatches)
+        } else {
+            statusBanner = "Linked '\(group.name)' — all buttons already match!"
+            clearStatusBannerSoon()
+        }
+    }
+
+    func unlinkLight(_ zoneHref: String) {
+        guard let idx = userStore.linkedLightGroups.firstIndex(where: { $0.zoneHrefs.contains(zoneHref) }) else { return }
+        userStore.linkedLightGroups[idx].zoneHrefs.removeAll { $0 == zoneHref }
+        if userStore.linkedLightGroups[idx].zoneHrefs.count < 2 {
+            userStore.linkedLightGroups.remove(at: idx)
+        }
+        saveUserStore()
+        statusBanner = "Light unlinked"
+        clearStatusBannerSoon()
+    }
+
+    func renameLinkedLightGroup(_ id: UUID, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let idx = userStore.linkedLightGroups.firstIndex(where: { $0.id == id }) else { return }
+        userStore.linkedLightGroups[idx].name = trimmed
+        saveUserStore()
+    }
+
+    func openLinkedLightAudit(for group: LinkedLightGroup) {
+        let mismatches = auditButtons(for: group)
+        pendingLinkedLightAudit = PendingLinkedLightAudit(group: group, mismatches: mismatches)
+    }
+
+    func auditButtons(for group: LinkedLightGroup) -> [LinkedLightButtonMismatch] {
+        let zSet = Set(group.zoneHrefs)
+        var results: [LinkedLightButtonMismatch] = []
+
+        for kp in primaryKeypads {
+            for btn in kp.programmedButtons {
+                for slot in [PresetSlot.primary, PresetSlot.secondary] {
+                    guard let pHref = presetHref(for: btn, slot: slot) else { continue }
+                    let assigns = assignmentsByPreset[pHref] ?? []
+                    let relevant = assigns.filter { zSet.contains($0.zoneHref) }
+                    guard !relevant.isEmpty else { continue }
+
+                    let byZone = Dictionary(uniqueKeysWithValues: relevant.map { ($0.zoneHref, $0) })
+                    let first = relevant[0]
+                    let allPresent = group.zoneHrefs.allSatisfy { byZone[$0] != nil }
+                    let allMatchValues = relevant.allSatisfy { a in
+                        a.kind == first.kind && a.level == first.level && a.switchedOn == first.switchedOn
+                    }
+
+                    if !allPresent || !allMatchValues {
+                        var summaryMap: [String: String] = [:]
+                        var targetMap: [String: BehaviorTarget] = [:]
+                        for zh in group.zoneHrefs {
+                            summaryMap[zh] = byZone[zh]?.summaryValue ?? "not set"
+                            if let a = byZone[zh] {
+                                targetMap[zh] = BehaviorTarget(
+                                    zoneHref: a.zoneHref,
+                                    kind: a.kind,
+                                    level: a.level ?? 0,
+                                    switchedOn: a.switchedOn ?? false,
+                                    fadeTime: a.fadeTime,
+                                    delayTime: a.delayTime
+                                )
+                            }
+                        }
+                        // Prefer the primary circuit's target, or highest dimmed level if available
+                        let preferredAssign: PresetAssignment = {
+                            if let primaryHref = group.zoneHrefs.first, let p = byZone[primaryHref] {
+                                return p
+                            }
+                            return relevant.max { ($0.level ?? 0) < ($1.level ?? 0) } ?? first
+                        }()
+                        let proposed = BehaviorTarget(
+                            zoneHref: preferredAssign.zoneHref,
+                            kind: preferredAssign.kind,
+                            level: preferredAssign.level ?? 0,
+                            switchedOn: preferredAssign.switchedOn ?? false,
+                            fadeTime: preferredAssign.fadeTime,
+                            delayTime: preferredAssign.delayTime
+                        )
+                        results.append(LinkedLightButtonMismatch(
+                            keypad: kp,
+                            button: btn,
+                            slot: slot,
+                            presetHref: pHref,
+                            currentByZone: summaryMap,
+                            currentTargetsByZone: targetMap,
+                            proposedTarget: proposed
+                        ))
+                    }
+                }
+            }
+        }
+        return results
+    }
+
+    /// Harmonize all mismatched keypad buttons on RA3 hardware so every button sets all linked lights identically.
+    func applyLinkedLightAudit(_ audit: PendingLinkedLightAudit) async {
+        pendingLinkedLightAudit = nil
+        guard let client = leapClient else { return }
+
+        isSyncing = true
+        statusBanner = "Syncing '\(audit.group.name)' across \(audit.mismatches.count) button\(audit.mismatches.count == 1 ? "" : "s")…"
+        lastError = nil
+        defer {
+            isSyncing = false
+            clearStatusBannerSoon()
+        }
+
+        do {
+            for item in audit.mismatches {
+                let current = assignmentsByPreset[item.presetHref] ?? []
+                var targetsByZone = Dictionary(uniqueKeysWithValues: current.map { a in
+                    (a.zoneHref, BehaviorTarget(
+                        zoneHref: a.zoneHref,
+                        kind: a.kind,
+                        level: a.level ?? 0,
+                        switchedOn: a.switchedOn ?? false,
+                        fadeTime: a.fadeTime,
+                        delayTime: a.delayTime
+                    ))
+                })
+                for zh in audit.group.zoneHrefs {
+                    var t = item.proposedTarget
+                    t.zoneHref = zh
+                    targetsByZone[zh] = t
+                }
+                let synced = try await LEAPSyncEngine.syncPreset(
+                    client: client,
+                    presetHref: item.presetHref,
+                    desiredTargets: Array(targetsByZone.values),
+                    currentAssignments: current
+                )
+                assignmentsByPreset[item.presetHref] = synced
+            }
+            rebuildIndices()
+            if userStore.floorPlanRoomLinks.isEmpty && !areas.isEmpty {
+                _ = autoConnectFloorPlanRooms(silent: true)
+            }
+            saveSystemCache()
+            statusBanner = "Updated \(audit.mismatches.count) button\(audit.mismatches.count == 1 ? "" : "s") for '\(audit.group.name)'"
+        } catch {
+            lastError = error.localizedDescription
+            statusBanner = nil
+        }
+    }
+
+    /// Expand any target list so if one member of a LinkedLightGroup is present, all partners match it!
+    func expandLinkedLightTargets(_ targets: [BehaviorTarget]) -> [BehaviorTarget] {
+        var map = Dictionary(uniqueKeysWithValues: targets.map { ($0.zoneHref, $0) })
+        for target in targets {
+            if let grp = linkedLightGroup(for: target.zoneHref) {
+                for partnerHref in grp.zoneHrefs where partnerHref != target.zoneHref {
+                    var copy = target
+                    copy.zoneHref = partnerHref
+                    map[partnerHref] = copy
+                }
+            }
+        }
+        return Array(map.values)
+    }
+
+    private func suggestLinkedLightName(_ nameA: String, _ nameB: String) -> String {
+        let wordsA = nameA.split(separator: " ")
+        let wordsB = nameB.split(separator: " ")
+        var common: [Substring] = []
+        for (a, b) in zip(wordsA, wordsB) {
+            if a.lowercased() == b.lowercased() {
+                common.append(a)
+            } else {
+                break
+            }
+        }
+        if !common.isEmpty {
+            return common.joined(separator: " ") + "s"
+        }
+        return "\(nameA) & \(nameB)"
+    }
+
+    func toggleZone(_ zoneHref: String) {
+        let current = zoneLevels[zoneHref] ?? 0
+        setLiveZoneLevel(zoneHref, level: current > 0 ? 0 : 100, immediate: true)
+    }
+
+    func pressButtonLive(_ buttonHref: String) {
+        guard let client = leapClient else { return }
+        handlePhysicalButtonPress(buttonHref: buttonHref)
+        Task {
+            try? await client.pressButton(buttonHref: buttonHref)
+        }
+    }
+
+    // MARK: - Locate (Hardware LED Identify, Gentle Light Breathing & Button Step-Through)
+
+    func isFanOrUnsafeToPulse(_ zone: LutronZone) -> Bool {
+        let lowerName = zone.name.lowercased()
+        let lowerType = zone.controlType.lowercased()
+        return lowerName.contains("fan") || lowerType.contains("fan")
+    }
+
+    func canIdentifyDevice(_ keypad: LutronKeypadDevice) -> Bool {
+        !keypad.isPhantom && !keypad.isOccupancySensor && !keypad.deviceType.lowercased().contains("pico")
+    }
+
+    func isLocatingDevice(_ deviceHref: String) -> Bool {
+        locateSession?.activeDeviceHref == deviceHref
+    }
+
+    func isLocatingZone(_ zoneHref: String) -> Bool {
+        guard let sess = locateSession else { return false }
+        let pHref = primaryZoneHref(for: zoneHref)
+        switch sess.mode {
+        case .device:
+            return false
+        case .zones(let list, _):
+            return list.contains { primaryZoneHref(for: $0) == pHref }
+        case .stepThrough(_, let list, let idx):
+            guard idx >= 0, idx < list.count else { return false }
+            return primaryZoneHref(for: list[idx]) == pHref
+        }
+    }
+
+    func toggleLocateDevice(_ keypad: LutronKeypadDevice) {
+        if isLocatingDevice(keypad.href) {
+            stopLocate()
+            return
+        }
+        guard canIdentifyDevice(keypad) else { return }
+        guard let client = leapClient else {
+            lastError = "Not connected to RadioRA 3 processor"
+            return
+        }
+
+        stopLocate()
+        let title = "\(roomName(for: keypad)) · \(displayName(for: keypad))"
+        locateIdentifyingDeviceHref = keypad.href
+        locateSession = ActiveLocateSession(mode: .device(deviceHref: keypad.href, title: title))
+
+        locateTask = Task { [weak self] in
+            do {
+                try await client.startIdentify(deviceHref: keypad.href)
+                try? await Task.sleep(for: .seconds(20))
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    self?.stopLocate()
+                }
+            } catch {
+                await MainActor.run {
+                    self?.lastError = "Could not flash '\(title)': \(error.localizedDescription)"
+                    self?.stopLocate()
+                }
+            }
+        }
+    }
+
+    func toggleLocateZone(_ zoneHref: String) {
+        let pHref = primaryZoneHref(for: zoneHref)
+        if case .zones(let list, _) = locateSession?.mode,
+           list.count <= (linkedLightGroup(for: pHref)?.zoneHrefs.count ?? 1),
+           list.contains(pHref) {
+            stopLocate()
+            return
+        }
+        guard let zone = zoneByHref[pHref] else { return }
+        if isFanOrUnsafeToPulse(zone) {
+            statusBanner = "Skipped pulsing '\(zone.name)' (fan load)"
+            clearStatusBannerSoon()
+            return
+        }
+        let targetHrefs = linkedLightGroup(for: pHref)?.zoneHrefs ?? [pHref]
+        startZonePulse(zoneHrefs: targetHrefs, title: lightFullDisplayName(for: zone))
+    }
+
+    func togglePulseButtonLights(button: LutronButton, slot: PresetSlot) {
+        guard let pHref = presetHref(for: button, slot: slot) else { return }
+        let assigns = assignmentsByPreset[pHref] ?? []
+        let pulseable = assigns.compactMap { a -> String? in
+            guard let z = zoneByHref[a.zoneHref], !isFanOrUnsafeToPulse(z) else { return nil }
+            return z.href
+        }
+        let unique = Array(Set(pulseable))
+        guard !unique.isEmpty else {
+            statusBanner = "No pulseable lights on this button"
+            clearStatusBannerSoon()
+            return
+        }
+
+        let title = "\(button.displayLabel) (\(unique.count) light\(unique.count == 1 ? "" : "s"))"
+        if case .zones(_, let curTitle) = locateSession?.mode, curTitle == title {
+            stopLocate()
+            return
+        }
+        startZonePulse(zoneHrefs: unique, title: title)
+    }
+
+    func startStepThroughButton(button: LutronButton, slot: PresetSlot) {
+        guard let pHref = presetHref(for: button, slot: slot) else { return }
+        let assigns = assignmentsByPreset[pHref] ?? []
+        var seenPrimary = Set<String>()
+        var ordered: [String] = []
+        for a in assigns {
+            guard let z = zoneByHref[a.zoneHref], !isFanOrUnsafeToPulse(z) else { continue }
+            let primary = primaryZoneHref(for: z.href)
+            if seenPrimary.insert(primary).inserted {
+                ordered.append(primary)
+            }
+        }
+        ordered.sort { a, b in
+            let na = zoneByHref[a].map { lightFullDisplayName(for: $0) } ?? a
+            let nb = zoneByHref[b].map { lightFullDisplayName(for: $0) } ?? b
+            return na.localizedCaseInsensitiveCompare(nb) == .orderedAscending
+        }
+
+        guard !ordered.isEmpty else {
+            statusBanner = "No pulseable lights on this button"
+            clearStatusBannerSoon()
+            return
+        }
+
+        let kpName = keypadByHref[button.deviceHref].map { displayName(for: $0) } ?? "Keypad"
+        let title = "\(kpName) · \(button.displayLabel)"
+        activateStepThrough(buttonTitle: title, orderedPrimaryZoneHrefs: ordered, index: 0)
+    }
+
+    func stepThroughNext() {
+        guard case .stepThrough(let title, let list, let idx) = locateSession?.mode, !list.isEmpty else { return }
+        let nextIdx = (idx + 1) % list.count
+        activateStepThrough(buttonTitle: title, orderedPrimaryZoneHrefs: list, index: nextIdx)
+    }
+
+    func stepThroughPrev() {
+        guard case .stepThrough(let title, let list, let idx) = locateSession?.mode, !list.isEmpty else { return }
+        let prevIdx = (idx - 1 + list.count) % list.count
+        activateStepThrough(buttonTitle: title, orderedPrimaryZoneHrefs: list, index: prevIdx)
+    }
+
+    private func activateStepThrough(buttonTitle: String, orderedPrimaryZoneHrefs: [String], index: Int) {
+        guard index >= 0, index < orderedPrimaryZoneHrefs.count else { return }
+        let primaryHref = orderedPrimaryZoneHrefs[index]
+        let memberHrefs = linkedLightGroup(for: primaryHref)?.zoneHrefs ?? [primaryHref]
+
+        restoreAndClearLocateHardwareOnly()
+        locateSession = ActiveLocateSession(mode: .stepThrough(
+            buttonTitle: buttonTitle,
+            orderedPrimaryZoneHrefs: orderedPrimaryZoneHrefs,
+            currentIndex: index
+        ))
+        launchPulseLoop(zoneHrefs: memberHrefs, autoStopAfterSeconds: 20)
+    }
+
+    private func startZonePulse(zoneHrefs: [String], title: String) {
+        restoreAndClearLocateHardwareOnly()
+        locateSession = ActiveLocateSession(mode: .zones(zoneHrefs: zoneHrefs, title: title))
+        launchPulseLoop(zoneHrefs: zoneHrefs, autoStopAfterSeconds: 15)
+    }
+
+    private func launchPulseLoop(zoneHrefs: [String], autoStopAfterSeconds: TimeInterval) {
+        guard let client = leapClient else {
+            lastError = "Not connected to RadioRA 3 processor"
+            locateSession = nil
+            return
+        }
+
+        // Snapshot exact original brightness of every zone we're about to breathe
+        var saved: [String: Int] = [:]
+        for zh in zoneHrefs {
+            saved[zh] = zoneLevels[zh] ?? 0
+            if let grp = linkedLightGroup(for: zh) {
+                linkedGroupSuppressUntil[grp.id] = Date().addingTimeInterval(autoStopAfterSeconds + 2.0)
+            }
+        }
+        locateSavedLevels = saved
+
+        let zoneSpecs: [(href: String, isDimmed: Bool)] = zoneHrefs.compactMap { zh in
+            guard let z = zoneByHref[zh] else { return nil }
+            return (zh, z.isDimmed)
+        }
+
+        let deadline = Date().addingTimeInterval(autoStopAfterSeconds)
+
+        locateTask = Task { [weak self] in
+            var high = true
+            while !Task.isCancelled && Date() < deadline {
+                for spec in zoneSpecs {
+                    let target = spec.isDimmed ? (high ? 100 : 15) : (high ? 100 : 0)
+                    try? await client.setZoneLevel(
+                        zoneHref: spec.href,
+                        level: target,
+                        isDimmed: spec.isDimmed,
+                        fadeSeconds: spec.isDimmed ? 1.0 : nil
+                    )
+                }
+                high.toggle()
+                try? await Task.sleep(for: .milliseconds(950))
+            }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self?.stopLocate()
+            }
+        }
+    }
+
+    private func restoreAndClearLocateHardwareOnly() {
+        locateTask?.cancel()
+        locateTask = nil
+
+        if let devHref = locateIdentifyingDeviceHref, let client = leapClient {
+            locateIdentifyingDeviceHref = nil
+            Task {
+                try? await client.stopIdentify(deviceHref: devHref)
+            }
+        }
+
+        if !locateSavedLevels.isEmpty, let client = leapClient {
+            let toRestore = locateSavedLevels
+            locateSavedLevels = [:]
+            for (zh, lvl) in toRestore {
+                zoneLevels[zh] = lvl
+                let isDimmed = zoneByHref[zh]?.isDimmed ?? true
+                if let grp = linkedLightGroup(for: zh) {
+                    linkedGroupSuppressUntil[grp.id] = Date().addingTimeInterval(1.5)
+                }
+                Task {
+                    try? await client.setZoneLevel(
+                        zoneHref: zh,
+                        level: lvl,
+                        isDimmed: isDimmed,
+                        fadeSeconds: isDimmed ? 1.0 : nil
+                    )
+                }
+            }
+        }
+    }
+
+    func stopLocate() {
+        restoreAndClearLocateHardwareOnly()
+        locateSession = nil
+    }
+
+    // MARK: - Photo-Guided Setup Wizard (Gemini Vision + Floor Plan Placement)
+
+    var canResumePhotoMapper: Bool {
+        guard let path = userStore.lastPhotoFolderPath, !path.isEmpty else { return false }
+        return FileManager.default.fileExists(atPath: path)
+    }
+
+    func resumePhotoMapper() {
+        guard let path = userStore.lastPhotoFolderPath,
+              FileManager.default.fileExists(atPath: path) else {
+            openPhotoMapperPicker()
+            return
+        }
+        startPhotoMapper(from: [URL(fileURLWithPath: path)], resuming: true)
+    }
+
+    func resetPhotoMapperProgress() {
+        userStore.resolvedPhotoFiles.removeAll()
+        userStore.lastPhotoFolderPath = nil
+        saveUserStore()
+        statusBanner = "Reset Photo Setup progress"
+        clearStatusBannerSoon()
+    }
+
+    func openPhotoMapperPicker() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Folder or Photos of Your Keypads & Switches"
+        panel.prompt = "Scan Photos"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.image, .folder]
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        startPhotoMapper(from: panel.urls, resuming: false)
+    }
+
+    func startPhotoMapper(from urls: [URL], resuming: Bool = false) {
+        stopLocate()
+        photoScanTask?.cancel()
+        placementTarget = nil
+        paintingSession = nil
+        mirrorPickSourceHref = nil
+        lightLinkPickSourceHref = nil
+
+        // Remember folder so user can Resume anytime without losing progress
+        if let firstURL = urls.first {
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: firstURL.path, isDirectory: &isDir) {
+                let folderPath = isDir.boolValue ? firstURL.path : firstURL.deletingLastPathComponent().path
+                if userStore.lastPhotoFolderPath != folderPath && !resuming {
+                    userStore.resolvedPhotoFiles.removeAll()
+                }
+                userStore.lastPhotoFolderPath = folderPath
+                saveUserStore()
+            }
+        }
+
+        // Immediately show loading state on frame 1 (zero beachball!) while ImageIO loads thumbnails off main thread
+        photoMapperSession = PhotoMapperSession(items: [], isLoadingPhotos: true, isScanning: false)
+        viewMode = .floorPlan
+
+        let apiKey = GeminiCopilotService.loadAPIKey()
+        let catalog = PhotoMapperService.buildWallboxCatalog(from: self)
+        let validWallboxIds = Set(allWallboxes.map(\.id))
+        let priorResolved = userStore.resolvedPhotoFiles
+
+        photoScanTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let loaded = PhotoMapperService.loadImagesOffMainThread(from: urls)
+            if Task.isCancelled { return }
+
+            guard !loaded.items.isEmpty else {
+                await MainActor.run { [weak self] in
+                    self?.photoMapperSession = nil
+                    self?.lastError = loaded.skipped.isEmpty
+                        ? "No readable photos found in selection."
+                        : "No readable photos found (skipped: \(loaded.skipped.joined(separator: ", ")))."
+                }
+                return
+            }
+
+            // Restore any previously placed/skipped photo outcomes when resuming!
+            var restoredItems = loaded.items
+            var itemsToScan: [(UUID, URL)] = []
+            for i in restoredItems.indices {
+                let fname = restoredItems[i].filename
+                if let savedOutcome = priorResolved[fname] {
+                    if savedOutcome.hasPrefix("placed:") {
+                        let wbId = String(savedOutcome.dropFirst("placed:".count))
+                        restoredItems[i].outcome = .placed(wallboxId: wbId)
+                        restoredItems[i].selectedWallboxId = wbId
+                        restoredItems[i].matchedWallboxId = wbId
+                        restoredItems[i].status = .ready
+                    } else if savedOutcome == "duplicate" {
+                        restoredItems[i].outcome = .ignoredDuplicate
+                        restoredItems[i].status = .ready
+                    } else {
+                        restoredItems[i].outcome = .skipped
+                        restoredItems[i].status = .ready
+                    }
+                } else {
+                    itemsToScan.append((restoredItems[i].id, restoredItems[i].fileURL))
+                }
+            }
+
+            let finalRestoredItems = restoredItems
+            let hasItemsToScan = !itemsToScan.isEmpty
+            let firstUnplacedIdx = finalRestoredItems.firstIndex(where: { $0.outcome == .unplaced }) ?? 0
+            let alreadyDoneCount = finalRestoredItems.count - itemsToScan.count
+
+            await MainActor.run { [weak self] in
+                var session = PhotoMapperSession(
+                    items: finalRestoredItems,
+                    skippedFiles: loaded.skipped,
+                    currentIndex: firstUnplacedIdx,
+                    isLoadingPhotos: false,
+                    isScanning: !apiKey.isEmpty && hasItemsToScan,
+                    scannedCount: alreadyDoneCount,
+                    errorMessage: apiKey.isEmpty ? "Add your Gemini API key in ✨ Assistant → Gemini Copilot for auto-matching (or pick wallboxes manually below)." : nil
+                )
+                if apiKey.isEmpty {
+                    for i in session.items.indices { session.items[i].status = .ready }
+                }
+                self?.photoMapperSession = session
+            }
+
+            guard !apiKey.isEmpty, !itemsToScan.isEmpty else { return }
+
+            let models = await GeminiCopilotService.discoverAvailableFlashModels(apiKey: apiKey)
+
+            // Scan unresolved photos in concurrent batches of 3
+            let batchSize = 3
+            for start in stride(from: 0, to: itemsToScan.count, by: batchSize) {
+                if Task.isCancelled { return }
+                let batch = Array(itemsToScan[start..<min(start + batchSize, itemsToScan.count)])
+
+                await MainActor.run { [weak self] in
+                    guard var sess = self?.photoMapperSession else { return }
+                    for (itemId, _) in batch {
+                        if let i = sess.items.firstIndex(where: { $0.id == itemId }) {
+                            sess.items[i].status = .scanning
+                        }
+                    }
+                    self?.photoMapperSession = sess
+                }
+
+                await withTaskGroup(of: (UUID, Result<(Bool, String, FaceplateFinish, Int, [String], String?, [String], String, String), Error>).self) { group in
+                    for (itemId, url) in batch {
+                        group.addTask {
+                            do {
+                                let res = try await PhotoMapperService.analyzePhoto(
+                                    fileURL: url,
+                                    wallboxCatalog: catalog,
+                                    models: models,
+                                    apiKey: apiKey
+                                )
+                                return (itemId, .success(res))
+                            } catch {
+                                return (itemId, .failure(error))
+                            }
+                        }
+                    }
+
+                    for await (itemId, result) in group {
+                        if Task.isCancelled { return }
+                        await MainActor.run { [weak self] in
+                            guard let self, var sess = self.photoMapperSession,
+                                  let idx = sess.items.firstIndex(where: { $0.id == itemId }) else { return }
+                            sess.scannedCount += 1
+                            switch result {
+                            case .success(let res):
+                                sess.items[idx].status = .ready
+                                sess.items[idx].isLutronControl = res.0
+                                sess.items[idx].summary = res.1
+                                sess.items[idx].detectedFinish = res.2
+                                sess.items[idx].selectedFinish = res.2
+                                sess.items[idx].gangCount = res.3
+                                sess.items[idx].readEngravings = res.4
+                                let validMatch = res.5.flatMap { validWallboxIds.contains($0) ? $0 : nil }
+                                let validCands = res.6.filter { validWallboxIds.contains($0) }
+                                sess.items[idx].matchedWallboxId = validMatch
+                                sess.items[idx].candidateWallboxIds = validCands
+                                sess.items[idx].confidence = res.7
+                                sess.items[idx].reasoning = res.8
+                                if sess.items[idx].selectedWallboxId == nil {
+                                    sess.items[idx].selectedWallboxId = validMatch ?? validCands.first
+                                }
+                            case .failure(let err):
+                                sess.items[idx].status = .failed(err.localizedDescription)
+                            }
+                            self.markPhotoDuplicates(in: &sess)
+                            self.photoMapperSession = sess
+                        }
+                    }
+                }
+            }
+
+            await MainActor.run { [weak self] in
+                guard var sess = self?.photoMapperSession else { return }
+                sess.isScanning = false
+                self?.markPhotoDuplicates(in: &sess)
+                self?.photoMapperSession = sess
+            }
+        }
+    }
+
+    private func markPhotoDuplicates(in session: inout PhotoMapperSession) {
+        var firstByWallbox: [String: String] = [:]
+        var firstByEngravingSig: [String: String] = [:]
+
+        for i in session.items.indices {
+            session.items[i].duplicateOfFilename = nil
+            let item = session.items[i]
+            guard item.isLutronControl, item.status == .ready else { continue }
+
+            // 1. High-confidence match to the exact same wallbox
+            if let wb = item.matchedWallboxId, item.confidence == "high" {
+                if let prior = firstByWallbox[wb] {
+                    session.items[i].duplicateOfFilename = prior
+                    continue
+                } else {
+                    firstByWallbox[wb] = item.filename
+                }
+            }
+
+            // 2. Same non-empty engraved button labels + same gang count
+            let cleanedEngs = item.readEngravings
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty && $0 != "(blank)" && $0 != "blank" }
+            if cleanedEngs.count >= 2 {
+                let sig = "\(item.gangCount)::\(cleanedEngs.joined(separator: "|"))"
+                if let prior = firstByEngravingSig[sig] {
+                    session.items[i].duplicateOfFilename = prior
+                } else {
+                    firstByEngravingSig[sig] = item.filename
+                }
+            }
+        }
+    }
+
+    func wallbox(byId id: String) -> LutronWallbox? {
+        allWallboxes.first { $0.id == id }
+    }
+
+    func placeCurrentPhotoMapperItem(at planPoint: CGPoint, updatePin: Bool = true) {
+        guard var sess = photoMapperSession,
+              sess.currentIndex >= 0, sess.currentIndex < sess.items.count else { return }
+        let idx = sess.currentIndex
+        let item = sess.items[idx]
+        guard let wbId = item.selectedWallboxId, let box = wallbox(byId: wbId) else { return }
+
+        // Save the real photo once and share it across all ganged devices in this wallbox!
+        let savedFilename = mediaStore.saveImage(from: item.fileURL, prefix: "photo_\(wbId)", preserveAlpha: false)
+        let isSensorBox = box.devices.allSatisfy(\.isOccupancySensor)
+        let snapResult = isSensorBox
+            ? (point: planPoint, isHorizontalWall: true, snapped: false)
+            : snapPointToNearestWall(planPoint)
+
+        for (offsetIdx, dev) in box.devices.enumerated() {
+            if updatePin {
+                // Align multi-gang switches tightly along the snapped wall direction
+                let step = Double(offsetIdx) * 0.42
+                let px = snapResult.point.x + (snapResult.isHorizontalWall ? step : 0)
+                let py = snapResult.point.y + (snapResult.isHorizontalWall ? 0 : step)
+                userStore.keypadPins[dev.href] = PlanPin(x: px, y: py)
+            }
+            userStore.deviceFinishes[dev.href] = item.selectedFinish.rawValue
+            if let fname = savedFilename {
+                var m = media(for: dev.href)
+                m.photoFilename = fname
+                userStore.mediaByEntity[dev.href] = m
+            }
+        }
+
+        if savedFilename != nil {
+            mediaVersion += 1
+        }
+        userStore.resolvedPhotoFiles[item.filename] = "placed:\(wbId)"
+        saveUserStore()
+        stopLocate()
+
+        sess.items[idx].outcome = .placed(wallboxId: wbId)
+        advancePhotoMapperToNextUnplaced(in: &sess)
+        photoMapperSession = sess
+
+        statusBanner = "Placed '\(box.name)' (\(box.devices.count)-gang · \(item.selectedFinish.rawValue))"
+        clearStatusBannerSoon()
+    }
+
+    func skipCurrentPhotoMapperItem(asDuplicate: Bool = false) {
+        guard var sess = photoMapperSession,
+              sess.currentIndex >= 0, sess.currentIndex < sess.items.count else { return }
+        stopLocate()
+        let fname = sess.items[sess.currentIndex].filename
+        userStore.resolvedPhotoFiles[fname] = asDuplicate ? "duplicate" : "skipped"
+        saveUserStore()
+        sess.items[sess.currentIndex].outcome = asDuplicate ? .ignoredDuplicate : .skipped
+        advancePhotoMapperToNextUnplaced(in: &sess)
+        photoMapperSession = sess
+    }
+
+    private func advancePhotoMapperToNextUnplaced(in session: inout PhotoMapperSession) {
+        let count = session.items.count
+        guard count > 0 else { return }
+        for step in 1...count {
+            let next = (session.currentIndex + step) % count
+            if session.items[next].outcome == .unplaced {
+                session.currentIndex = next
+                return
+            }
+        }
+        // All photos resolved — stay on current or move +1
+        if session.currentIndex + 1 < count {
+            session.currentIndex += 1
+        }
+    }
+
+    func cancelPhotoMapper() {
+        photoScanTask?.cancel()
+        photoScanTask = nil
+        stopLocate()
+        photoMapperSession = nil
+    }
+
+    // MARK: - Floor Plan Pin, Multi-Fixture Circuit & Media Management
+
+    private func migrateLegacyZonePinsIfNeeded() {
+        guard !userStore.zonePins.isEmpty else { return }
+        var migrated = false
+        for (zHref, pin) in userStore.zonePins {
+            if (userStore.zoneFixtures[zHref] ?? []).isEmpty {
+                let z = zoneByHref[zHref]
+                let kind = FixtureVisualKind.infer(from: z?.name ?? "", isSwitched: z?.isSwitched ?? false)
+                userStore.zoneFixtures[zHref] = [ZoneFixture(kind: kind, x: pin.x, y: pin.y)]
+                migrated = true
+            }
+        }
+        if migrated {
+            userStore.zonePins.removeAll()
+            saveUserStore()
+        }
+    }
+
+    func placePin(for target: PlacementTarget, at point: CGPoint) {
+        switch target {
+        case .fixture(let zHref, let kind):
+            if kind.isLinear {
+                if let start = linearDrawStart {
+                    let fx = ZoneFixture(kind: kind, x: start.x, y: start.y, x2: point.x, y2: point.y)
+                    userStore.zoneFixtures[zHref, default: []].append(fx)
+                    linearDrawStart = nil
+                    placementTarget = nil
+                    selection = .zone(zHref)
+                } else {
+                    linearDrawStart = point
+                    return
+                }
+            } else {
+                let fx = ZoneFixture(kind: kind, x: point.x, y: point.y)
+                userStore.zoneFixtures[zHref, default: []].append(fx)
+                placementTarget = nil
+                selection = .zone(zHref)
+            }
+        case .keypad(let href):
+            let isSensor = keypadByHref[href]?.isOccupancySensor ?? false
+            let finalPt = isSensor ? point : snapPointToNearestWall(point).point
+            userStore.keypadPins[href] = PlanPin(x: finalPt.x, y: finalPt.y)
+            placementTarget = nil
+            selection = .keypad(href)
+        }
+        saveUserStore()
+    }
+
+    /// Snaps a plan-coordinate point onto the nearest architectural wall if within `maxDistance` feet.
+    func snapPointToNearestWall(_ pt: CGPoint, maxDistance: Double = 1.15) -> (point: CGPoint, isHorizontalWall: Bool, snapped: Bool) {
+        var bestPt = pt
+        var bestDist = maxDistance
+        var bestHoriz = true
+        var didSnap = false
+
+        for wall in apartment.walls {
+            let ax = wall.isHorizontal ? min(wall.x1, wall.x2) : (wall.x1 + wall.x2) / 2.0
+            let ay = wall.isHorizontal ? (wall.y1 + wall.y2) / 2.0 : min(wall.y1, wall.y2)
+            let bx = wall.isHorizontal ? max(wall.x1, wall.x2) : (wall.x1 + wall.x2) / 2.0
+            let by = wall.isHorizontal ? (wall.y1 + wall.y2) / 2.0 : max(wall.y1, wall.y2)
+
+            let vx = bx - ax
+            let vy = by - ay
+            let lenSq = vx * vx + vy * vy
+            let t: Double
+            if lenSq < 0.0001 {
+                t = 0
+            } else {
+                t = max(0, min(1, ((Double(pt.x) - ax) * vx + (Double(pt.y) - ay) * vy) / lenSq))
+            }
+            let cx = ax + t * vx
+            let cy = ay + t * vy
+            let dist = hypot(Double(pt.x) - cx, Double(pt.y) - cy)
+            if dist < bestDist {
+                bestDist = dist
+                bestPt = CGPoint(x: cx, y: cy)
+                bestHoriz = wall.isHorizontal
+                didSnap = true
+            }
+        }
+
+        return (bestPt, bestHoriz, didSnap)
+    }
+
+    func moveFixture(zoneHref: String, fixtureId: UUID, to point: CGPoint) {
+        guard var list = userStore.zoneFixtures[zoneHref],
+              let idx = list.firstIndex(where: { $0.id == fixtureId }) else { return }
+        if let x2 = list[idx].x2, let y2 = list[idx].y2 {
+            let dx = point.x - list[idx].midpoint.x
+            let dy = point.y - list[idx].midpoint.y
+            list[idx].x += dx
+            list[idx].y += dy
+            list[idx].x2 = x2 + dx
+            list[idx].y2 = y2 + dy
+        } else {
+            list[idx].x = point.x
+            list[idx].y = point.y
+        }
+        userStore.zoneFixtures[zoneHref] = list
+        saveUserStore()
+    }
+
+    func moveFixtureEndpoint(zoneHref: String, fixtureId: UUID, isStart: Bool, to point: CGPoint) {
+        guard var list = userStore.zoneFixtures[zoneHref],
+              let idx = list.firstIndex(where: { $0.id == fixtureId }) else { return }
+        if isStart {
+            list[idx].x = point.x
+            list[idx].y = point.y
+        } else {
+            list[idx].x2 = point.x
+            list[idx].y2 = point.y
+        }
+        userStore.zoneFixtures[zoneHref] = list
+        saveUserStore()
+    }
+
+    func rotateFixture(zoneHref: String, fixtureId: UUID, by deltaDeg: Double) {
+        guard var list = userStore.zoneFixtures[zoneHref],
+              let idx = list.firstIndex(where: { $0.id == fixtureId }) else { return }
+        list[idx].angleDeg = (list[idx].angleDeg + deltaDeg).truncatingRemainder(dividingBy: 360)
+        userStore.zoneFixtures[zoneHref] = list
+        saveUserStore()
+    }
+
+    func updateFixtureKind(zoneHref: String, fixtureId: UUID, kind: FixtureVisualKind) {
+        guard var list = userStore.zoneFixtures[zoneHref],
+              let idx = list.firstIndex(where: { $0.id == fixtureId }) else { return }
+        list[idx].kind = kind
+        if kind.isLinear && list[idx].x2 == nil {
+            list[idx].x2 = list[idx].x + 4.0
+            list[idx].y2 = list[idx].y
+        } else if !kind.isLinear {
+            list[idx].x2 = nil
+            list[idx].y2 = nil
+        }
+        userStore.zoneFixtures[zoneHref] = list
+        saveUserStore()
+    }
+
+    func removeFixture(zoneHref: String, fixtureId: UUID) {
+        guard var list = userStore.zoneFixtures[zoneHref] else { return }
+        list.removeAll { $0.id == fixtureId }
+        if list.isEmpty {
+            userStore.zoneFixtures.removeValue(forKey: zoneHref)
+        } else {
+            userStore.zoneFixtures[zoneHref] = list
+        }
+        saveUserStore()
+    }
+
+    func removeZonePin(_ zoneHref: String) {
+        userStore.zonePins.removeValue(forKey: zoneHref)
+        userStore.zoneFixtures.removeValue(forKey: zoneHref)
+        saveUserStore()
+    }
+
+    func moveKeypadPin(_ keypadHref: String, to point: CGPoint) {
+        let isSensor = keypadByHref[keypadHref]?.isOccupancySensor ?? false
+        let finalPt = isSensor ? point : snapPointToNearestWall(point).point
+        userStore.keypadPins[keypadHref] = PlanPin(x: finalPt.x, y: finalPt.y)
+        saveUserStore()
+    }
+
+    func removeKeypadPin(_ keypadHref: String) {
+        userStore.keypadPins.removeValue(forKey: keypadHref)
+        saveUserStore()
+    }
+
+    // MARK: - Media (Real Photos & Simplified Illustrations)
+
+    func media(for entityKey: String) -> EntityMedia {
+        userStore.mediaByEntity[entityKey] ?? EntityMedia()
+    }
+
+    func preferredPreviewImage(for entityKey: String) -> (image: NSImage, isIllustration: Bool)? {
+        _ = mediaVersion
+        let m = media(for: entityKey)
+        if let ill = mediaStore.image(named: m.illustrationFilename) {
+            return (ill, true)
+        }
+        if let photo = mediaStore.image(named: m.photoFilename) {
+            return (photo, false)
+        }
+        return nil
+    }
+
+    func uploadPhoto(for entityKey: String, from url: URL) {
+        guard let fname = mediaStore.saveImage(from: url, prefix: "photo_\(entityKey)", preserveAlpha: false) else { return }
+        var m = media(for: entityKey)
+        mediaStore.deleteImage(named: m.photoFilename)
+        m.photoFilename = fname
+        userStore.mediaByEntity[entityKey] = m
+        mediaVersion += 1
+        saveUserStore()
+    }
+
+    func uploadIllustration(for entityKey: String, from url: URL) {
+        guard let fname = mediaStore.saveImage(from: url, prefix: "sketch_\(entityKey)", preserveAlpha: true) else { return }
+        var m = media(for: entityKey)
+        mediaStore.deleteImage(named: m.illustrationFilename)
+        m.illustrationFilename = fname
+        userStore.mediaByEntity[entityKey] = m
+        mediaVersion += 1
+        saveUserStore()
+    }
+
+    func removeMediaImage(for entityKey: String, isIllustration: Bool) {
+        var m = media(for: entityKey)
+        if isIllustration {
+            mediaStore.deleteImage(named: m.illustrationFilename)
+            m.illustrationFilename = nil
+        } else {
+            mediaStore.deleteImage(named: m.photoFilename)
+            m.photoFilename = nil
+        }
+        userStore.mediaByEntity[entityKey] = m
+        mediaVersion += 1
+        saveUserStore()
+    }
+
+    func setLocationNote(for entityKey: String, note: String) {
+        var m = media(for: entityKey)
+        m.locationNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        userStore.mediaByEntity[entityKey] = m
+        saveUserStore()
+    }
+
+    // MARK: - Visual Scene Painting on Floor Plan
+
+    func startPainting(behavior: LightingBehavior) {
+        let map = Dictionary(uniqueKeysWithValues: behavior.targets.map { ($0.zoneHref, $0) })
+        paintingSession = ScenePaintSession(
+            origin: .behavior(behavior.id),
+            title: behavior.name,
+            accentHex: behavior.colorHex,
+            targetsByZone: map,
+            focusedZoneHref: nil
+        )
+        viewMode = .floorPlan
+        placementTarget = nil
+        mirrorPickSourceHref = nil
+    }
+
+    func startPainting(button: LutronButton, slot: PresetSlot) {
+        // If this button is linked to a Shared Scene, paint that Shared Scene directly!
+        if let ptr = pointer(for: button.href, slot: slot), let beh = behaviorById[ptr.behaviorId] {
+            startPainting(behavior: beh)
+            return
+        }
+        let assigns = presetHref(for: button, slot: slot).flatMap { assignmentsByPreset[$0] } ?? []
+        var map: [String: BehaviorTarget] = [:]
+        for a in assigns {
+            map[a.zoneHref] = BehaviorTarget(
+                zoneHref: a.zoneHref,
+                kind: a.kind,
+                level: a.level ?? 0,
+                switchedOn: a.switchedOn ?? false,
+                fadeTime: a.fadeTime,
+                delayTime: a.delayTime
+            )
+        }
+        let kpName = keypadByHref[button.deviceHref].map { displayName(for: $0) } ?? "Keypad"
+        paintingSession = ScenePaintSession(
+            origin: .button(buttonHref: button.href, slot: slot),
+            title: "\(kpName) · \(button.displayLabel)",
+            accentHex: "#F59E0B",
+            targetsByZone: map,
+            focusedZoneHref: nil
+        )
+        viewMode = .floorPlan
+        placementTarget = nil
+        mirrorPickSourceHref = nil
+    }
+
+    func toggleZoneInPaint(_ zoneHref: String) {
+        guard var sess = paintingSession, let zone = zoneByHref[zoneHref] else { return }
+        let memberHrefs = linkedLightGroup(for: zoneHref)?.zoneHrefs ?? [zoneHref]
+
+        if sess.targetsByZone[zoneHref] != nil {
+            if sess.focusedZoneHref == zoneHref {
+                for h in memberHrefs { sess.targetsByZone.removeValue(forKey: h) }
+                sess.focusedZoneHref = nil
+            } else {
+                sess.focusedZoneHref = zoneHref
+            }
+        } else {
+            let live = zoneLevels[zoneHref] ?? 100
+            let lvl = live > 0 ? live : 100
+            for h in memberHrefs {
+                let z = zoneByHref[h] ?? zone
+                sess.targetsByZone[h] = BehaviorTarget(
+                    zoneHref: h,
+                    kind: z.isSwitched ? .switched : .dimmed,
+                    level: lvl,
+                    switchedOn: true,
+                    fadeTime: "2",
+                    delayTime: "0"
+                )
+            }
+            sess.focusedZoneHref = zoneHref
+        }
+        paintingSession = sess
+    }
+
+    func updatePaintedTarget(_ target: BehaviorTarget) {
+        guard var sess = paintingSession else { return }
+        let memberHrefs = linkedLightGroup(for: target.zoneHref)?.zoneHrefs ?? [target.zoneHref]
+        for h in memberHrefs {
+            var copy = target
+            copy.zoneHref = h
+            sess.targetsByZone[h] = copy
+        }
+        paintingSession = sess
+    }
+
+    func removeZoneFromPaint(_ zoneHref: String) {
+        guard var sess = paintingSession else { return }
+        let memberHrefs = linkedLightGroup(for: zoneHref)?.zoneHrefs ?? [zoneHref]
+        for h in memberHrefs {
+            sess.targetsByZone.removeValue(forKey: h)
+        }
+        if sess.focusedZoneHref == zoneHref { sess.focusedZoneHref = nil }
+        paintingSession = sess
+    }
+
+    func commitPaintSession() async {
+        guard let sess = paintingSession else { return }
+        let sortedTargets = sess.targetsByZone.values.sorted {
+            (zoneByHref[$0.zoneHref]?.displayName ?? $0.zoneHref) <
+            (zoneByHref[$1.zoneHref]?.displayName ?? $1.zoneHref)
+        }
+        paintingSession = nil
+
+        switch sess.origin {
+        case .behavior(let behId):
+            guard var beh = behaviorById[behId] else { return }
+            beh.targets = sortedTargets
+            await saveBehaviorAndPushAll(beh)
+        case .button(let btnHref, let slot):
+            guard let btn = buttonByHref[btnHref] else { return }
+            await saveButtonTargetsInPlace(button: btn, slot: slot, targets: sortedTargets)
+        }
+    }
+
+    func cancelPaintSession() {
+        paintingSession = nil
+    }
+
+    // MARK: - OOP Shared Behaviors ("Classes") & Pointer Operations
+
+    @discardableResult
+    func createBehavior(name: String, colorHex: String = "#F59E0B", targets: [BehaviorTarget] = []) -> LightingBehavior {
+        let beh = LightingBehavior(name: name, colorHex: colorHex, targets: targets)
+        userStore.behaviors.append(beh)
+        rebuildIndices()
+        saveUserStore()
+        return beh
+    }
+
+    func deleteBehavior(_ id: UUID) {
+        userStore.behaviors.removeAll { $0.id == id }
+        userStore.pointers.removeAll { $0.behaviorId == id }
+        if selection == .behavior(id) { selection = .none }
+        rebuildIndices()
+        saveUserStore()
+    }
+
+    /// Promote an existing physical button's current RA3 assignments into a brand-new Shared Scene & link it (plus any mirrored twins!).
+    @discardableResult
+    func promoteButtonToBehavior(button: LutronButton, slot: PresetSlot, name: String) -> LightingBehavior {
+        let pHref = presetHref(for: button, slot: slot)
+        let existing = pHref.flatMap { assignmentsByPreset[$0] } ?? []
+        let targets = existing.map { a in
+            BehaviorTarget(
+                zoneHref: a.zoneHref,
+                kind: a.kind,
+                level: a.level ?? 0,
+                switchedOn: a.switchedOn ?? false,
+                fadeTime: a.fadeTime,
+                delayTime: a.delayTime
+            )
+        }
+        let palette = ["#F59E0B", "#38BDF8", "#A78BFA", "#34D399", "#FB7185", "#F97316"]
+        let color = palette[userStore.behaviors.count % palette.count]
+        let beh = createBehavior(name: name, colorHex: color, targets: targets)
+
+        // Link this button AND every mirrored twin button!
+        for mBtn in mirroredButtons(for: button) {
+            let ptrKey = "\(mBtn.href)::\(slot.rawValue)"
+            userStore.pointers.removeAll { $0.id == ptrKey }
+            userStore.pointers.append(ButtonPointer(buttonHref: mBtn.href, slot: slot, behaviorId: beh.id, lastSyncedAt: Date()))
+        }
+        rebuildIndices()
+        saveUserStore()
+        return beh
+    }
+
+    /// Link a physical button's preset (plus all its mirrored twins!) to a Shared Scene and push to RA3 hardware immediately.
+    func linkButton(button: LutronButton, slot: PresetSlot, to behaviorId: UUID) async {
+        guard let beh = behaviorById[behaviorId] else { return }
+        let targetsToLink = mirroredButtons(for: button)
+
+        for mBtn in targetsToLink {
+            let ptrKey = "\(mBtn.href)::\(slot.rawValue)"
+            userStore.pointers.removeAll { $0.id == ptrKey }
+            userStore.pointers.append(ButtonPointer(buttonHref: mBtn.href, slot: slot, behaviorId: behaviorId, lastSyncedAt: nil))
+        }
+        rebuildIndices()
+        saveUserStore()
+
+        for mBtn in targetsToLink {
+            guard let pHref = presetHref(for: mBtn, slot: slot) else { continue }
+            let ptrKey = "\(mBtn.href)::\(slot.rawValue)"
+            await pushTargetsToHardwarePreset(presetHref: pHref, targets: beh.targets, markPointerKey: ptrKey)
+        }
+    }
+
+    /// Detach a button (plus any mirrored twins so twins remain 100% identical) from its linked button group.
+    /// Automatically dissolves the underlying link group if fewer than 2 buttons remain.
+    func breakLink(buttonHref: String, slot: PresetSlot) {
+        let oldGroupId = pointer(for: buttonHref, slot: slot)?.behaviorId
+        if let btn = buttonByHref[buttonHref] {
+            for mBtn in mirroredButtons(for: btn) {
+                let ptrKey = "\(mBtn.href)::\(slot.rawValue)"
+                userStore.pointers.removeAll { $0.id == ptrKey }
+            }
+        } else {
+            let ptrKey = "\(buttonHref)::\(slot.rawValue)"
+            userStore.pointers.removeAll { $0.id == ptrKey }
+        }
+        // Clean up group if <= 1 button remains linked to it
+        if let gid = oldGroupId {
+            let remaining = userStore.pointers.filter { $0.behaviorId == gid }
+            if remaining.count <= 1 {
+                userStore.pointers.removeAll { $0.behaviorId == gid }
+                userStore.behaviors.removeAll { $0.id == gid }
+                if selection == .behavior(gid) { selection = .none }
+            }
+        }
+        rebuildIndices()
+        saveUserStore()
+    }
+
+    /// Save edits to a Shared Behavior ("Class") and push diffs to EVERY linked keypad button on RA3 hardware!
+    func saveBehaviorAndPushAll(_ updated: LightingBehavior) async {
+        guard let idx = userStore.behaviors.firstIndex(where: { $0.id == updated.id }) else { return }
+        var copy = updated
+        copy.targets = expandLinkedLightTargets(copy.targets)
+        copy.updatedAt = Date()
+        userStore.behaviors[idx] = copy
+        rebuildIndices()
+        saveUserStore()
+
+        let linked = userStore.pointers.filter { $0.behaviorId == copy.id }
+        guard !linked.isEmpty, let client = leapClient else { return }
+
+        isSyncing = true
+        statusBanner = "Pushing '\(copy.name)' to \(linked.count) button(s)…"
+        lastError = nil
+        defer {
+            isSyncing = false
+            statusBanner = nil
+        }
+
+        do {
+            for ptr in linked {
+                guard let btn = buttonByHref[ptr.buttonHref],
+                      let pHref = presetHref(for: btn, slot: ptr.slot) else { continue }
+                let current = assignmentsByPreset[pHref] ?? []
+                let synced = try await LEAPSyncEngine.syncPreset(
+                    client: client,
+                    presetHref: pHref,
+                    desiredTargets: copy.targets,
+                    currentAssignments: current
+                )
+                assignmentsByPreset[pHref] = synced
+                if let pIdx = userStore.pointers.firstIndex(where: { $0.id == ptr.id }) {
+                    userStore.pointers[pIdx].lastSyncedAt = Date()
+                }
+            }
+            // Refresh project timestamp so our own write doesn't look like external drift
+            if let projR = try? await client.read("/project"),
+               let projDict = projR.body?["Project"] as? [String: Any],
+               let ts = projDict["ProjectModifiedTimestamp"] as? [String: Any],
+               let y = ts["Year"] as? Int, let mo = ts["Month"] as? Int, let d = ts["Day"] as? Int,
+               let h = ts["Hour"] as? Int, let mi = ts["Minute"] as? Int, let s = ts["Second"] as? Int {
+                projectModifiedTimestamp = LutronTimestamp(Year: y, Month: mo, Day: d, Hour: h, Minute: mi, Second: s, Utc: ts["Utc"] as? String)
+            }
+            rebuildIndices()
+            saveUserStore()
+            saveSystemCache()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    /// Edit an unlinked/custom button's preset directly on RA3 hardware (and automatically mirror to all twin keypads!).
+    func saveStandalonePreset(button: LutronButton, slot: PresetSlot, targets: [BehaviorTarget]) async {
+        let expanded = expandLinkedLightTargets(targets)
+        let targetsToUpdate = mirroredButtons(for: button)
+        for mBtn in targetsToUpdate {
+            guard let pHref = presetHref(for: mBtn, slot: slot) else { continue }
+            await pushTargetsToHardwarePreset(presetHref: pHref, targets: expanded, markPointerKey: nil)
+        }
+        if targetsToUpdate.count > 1 {
+            statusBanner = "Updated \(targetsToUpdate.count) linked keypads on RA3"
+            clearStatusBannerSoon()
+        }
+    }
+
+    /// Edit a motion sensor's Occupied or Unoccupied preset directly on RA3 hardware.
+    func saveSensorPreset(presetHref: String, label: String, targets: [BehaviorTarget]) async {
+        let expanded = expandLinkedLightTargets(targets)
+        await pushTargetsToHardwarePreset(presetHref: presetHref, targets: expanded, markPointerKey: nil)
+        statusBanner = "Updated motion sensor (\(label)) on RA3"
+        clearStatusBannerSoon()
+    }
+
+    /// Preview/test a list of light targets live in the room.
+    func previewTargetsLive(_ targets: [BehaviorTarget]) {
+        let expanded = expandLinkedLightTargets(targets)
+        for t in expanded {
+            let lvl = t.kind == .dimmed ? t.level : (t.switchedOn ? 100 : 0)
+            setLiveZoneLevel(t.zoneHref, level: lvl, immediate: true)
+        }
+    }
+
+    /// Drift resolution: push OOP class -> button hardware
+    func resolveDriftPushClass(pointer: ButtonPointer) async {
+        guard let beh = behaviorById[pointer.behaviorId],
+              let btn = buttonByHref[pointer.buttonHref],
+              let pHref = presetHref(for: btn, slot: pointer.slot) else { return }
+        await pushTargetsToHardwarePreset(presetHref: pHref, targets: beh.targets, markPointerKey: pointer.id)
+    }
+
+    /// Drift resolution: pull button hardware -> OOP class (and optionally sync sibling buttons)
+    func resolveDriftPullToClass(pointer: ButtonPointer, syncSiblings: Bool) async {
+        guard var beh = behaviorById[pointer.behaviorId],
+              let btn = buttonByHref[pointer.buttonHref],
+              let pHref = presetHref(for: btn, slot: pointer.slot) else { return }
+        let actuals = assignmentsByPreset[pHref] ?? []
+        beh.targets = actuals.map { a in
+            BehaviorTarget(
+                zoneHref: a.zoneHref,
+                kind: a.kind,
+                level: a.level ?? 0,
+                switchedOn: a.switchedOn ?? false,
+                fadeTime: a.fadeTime,
+                delayTime: a.delayTime
+            )
+        }
+        if syncSiblings {
+            await saveBehaviorAndPushAll(beh)
+        } else {
+            if let idx = userStore.behaviors.firstIndex(where: { $0.id == beh.id }) {
+                beh.updatedAt = Date()
+                userStore.behaviors[idx] = beh
+            }
+            rebuildIndices()
+            saveUserStore()
+        }
+    }
+
+    func engravingStyle(for buttonHref: String, keypad: LutronKeypadDevice) -> ButtonEngravingStyle {
+        if let saved = userStore.buttonEngravings[buttonHref] {
+            return saved
+        }
+        let spec = LutronEngravingSpec.forKeypad(keypad)
+        return ButtonEngravingStyle(alignment: spec.defaultAlignment, textCase: .asWritten, icon: nil)
+    }
+
+    func updateButtonEngraving(button: LutronButton, newText: String, style: ButtonEngravingStyle? = nil) async {
+        // Trim leading/trailing spaces on each line while preserving intentional blank ("") and multi-line "\n"
+        let cleanedLines = newText
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        let finalText = cleanedLines.allSatisfy(\.isEmpty) ? "" : cleanedLines.joined(separator: "\n")
+        let targetsToUpdate = mirroredButtons(for: button)
+
+        // Optimistic update across this button + all mirrored twins
+        for mBtn in targetsToUpdate {
+            updateLocalButtonEngraving(deviceHref: mBtn.deviceHref, buttonHref: mBtn.href, text: finalText)
+            if let style {
+                userStore.buttonEngravings[mBtn.href] = style
+            }
+        }
+        rebuildIndices()
+        saveUserStore()
+        saveSystemCache()
+
+        guard let client = leapClient else { return }
+
+        do {
+            for mBtn in targetsToUpdate {
+                try await LEAPSyncEngine.updateButtonEngraving(client: client, button: mBtn, newText: finalText)
+            }
+            let verb = finalText.isEmpty ? "Cleared engraving" : "Updated engraving"
+            statusBanner = targetsToUpdate.count > 1
+                ? "\(verb) across \(targetsToUpdate.count) linked keypads"
+                : "\(verb) on RA3"
+            clearStatusBannerSoon()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func displayName(for keypad: LutronKeypadDevice) -> String {
+        if let custom = userStore.customDeviceNames[keypad.href], !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return custom
+        }
+        return keypad.shortTitle
+    }
+
+    func displayName(forFloorPlanRoom room: RoomZone) -> String {
+        if let custom = userStore.customFloorPlanRoomNames[room.id], !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return custom
+        }
+        return room.shortName ?? room.name.uppercased()
+    }
+
+    func renameArea(_ areaHref: String, to newName: String) async {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let client = leapClient else { return }
+
+        // Optimistic instant update across areas, zones, and keypads
+        for idx in areas.indices where areas[idx].href == areaHref {
+            areas[idx].name = trimmed
+        }
+        for idx in zones.indices where zones[idx].areaHref == areaHref {
+            zones[idx].areaName = trimmed
+        }
+        for idx in keypads.indices where keypads[idx].areaHref == areaHref {
+            keypads[idx].areaName = trimmed
+        }
+        rebuildIndices()
+        saveSystemCache()
+
+        do {
+            try await LEAPSyncEngine.renameArea(client: client, areaHref: areaHref, newName: trimmed)
+            statusBanner = "Renamed room to '\(trimmed)' on RA3"
+            clearStatusBannerSoon()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func renameZone(_ zoneHref: String, to newName: String) async {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let client = leapClient else { return }
+
+        for idx in zones.indices where zones[idx].href == zoneHref {
+            zones[idx].name = trimmed
+        }
+        rebuildIndices()
+        saveSystemCache()
+
+        do {
+            try await LEAPSyncEngine.renameZone(client: client, zoneHref: zoneHref, newName: trimmed)
+            statusBanner = "Renamed light to '\(trimmed)' on RA3"
+            clearStatusBannerSoon()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func renameControlStation(_ stationHref: String, to newName: String) async {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let client = leapClient else { return }
+
+        for idx in keypads.indices where keypads[idx].controlStationHref == stationHref {
+            keypads[idx].stationName = trimmed
+        }
+        rebuildIndices()
+        saveSystemCache()
+
+        do {
+            try await LEAPSyncEngine.renameControlStation(client: client, stationHref: stationHref, newName: trimmed)
+            statusBanner = "Renamed keypad station to '\(trimmed)' on RA3"
+            clearStatusBannerSoon()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func setDeviceNickname(_ deviceHref: String, to nickname: String) {
+        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            userStore.customDeviceNames.removeValue(forKey: deviceHref)
+        } else {
+            userStore.customDeviceNames[deviceHref] = trimmed
+        }
+        saveUserStore()
+    }
+
+    func finish(for deviceHref: String) -> FaceplateFinish {
+        if let raw = userStore.deviceFinishes[deviceHref], let f = FaceplateFinish(rawValue: raw) {
+            return f
+        }
+        return .white
+    }
+
+    func setFinish(_ finish: FaceplateFinish, for deviceHref: String) {
+        userStore.deviceFinishes[deviceHref] = finish.rawValue
+        saveUserStore()
+    }
+
+    // MARK: - Low-End Trim (Minimum Dim Level per Load)
+
+    func lowEndTrim(for zoneHref: String) -> Int? {
+        let hrefs = linkedLightGroup(for: zoneHref)?.zoneHrefs ?? [zoneHref]
+        let trims = hrefs.compactMap { userStore.zoneMinLevels[$0] }.filter { $0 > 0 }
+        return trims.max()
+    }
+
+    func setLowEndTrim(_ minLevel: Int?, for zoneHref: String) {
+        let hrefs = linkedLightGroup(for: zoneHref)?.zoneHrefs ?? [zoneHref]
+        if let minLevel, minLevel > 0 {
+            let clamped = max(1, min(60, minLevel))
+            for h in hrefs {
+                userStore.zoneMinLevels[h] = clamped
+            }
+        } else {
+            for h in hrefs {
+                userStore.zoneMinLevels.removeValue(forKey: h)
+            }
+        }
+        saveUserStore()
+    }
+
+    /// Snaps any non-zero level below the Load's Low-End Trim up to its trim floor (0% stays Off).
+    func snapToLowEndTrim(zoneHref: String, level: Int) -> Int {
+        let clamped = max(0, min(100, level))
+        guard clamped > 0, let minTrim = lowEndTrim(for: zoneHref), clamped < minTrim else {
+            return clamped
+        }
+        return minTrim
+    }
+
+    func setFloorPlanRoomName(_ roomId: String, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            userStore.customFloorPlanRoomNames.removeValue(forKey: roomId)
+        } else {
+            userStore.customFloorPlanRoomNames[roomId] = trimmed
+        }
+        saveUserStore()
+    }
+
+    // MARK: - Living Floor Plan: Room <-> Blueprint Polygon Connections
+
+    func linkedRooms(forFloorPlanRoom fpRoomId: String) -> [DimwitRoom] {
+        let ids = userStore.floorPlanRoomLinks[fpRoomId] ?? []
+        return ids.compactMap { room(byId: $0) }
+    }
+
+    func linkedFloorPlanRooms(forRoom roomId: String) -> [RoomZone] {
+        let matchedIds = Set(userStore.floorPlanRoomLinks.compactMap { (fpId, rIds) in
+            rIds.contains(roomId) ? fpId : nil
+        })
+        return apartment.rooms.filter { matchedIds.contains($0.id) }
+    }
+
+    func toggleFloorPlanLink(floorPlanRoomId: String, roomId: String) {
+        var current = userStore.floorPlanRoomLinks[floorPlanRoomId] ?? []
+        if let idx = current.firstIndex(of: roomId) {
+            current.remove(at: idx)
+        } else {
+            current.append(roomId)
+        }
+        if current.isEmpty {
+            userStore.floorPlanRoomLinks.removeValue(forKey: floorPlanRoomId)
+        } else {
+            userStore.floorPlanRoomLinks[floorPlanRoomId] = current
+        }
+        saveUserStore()
+    }
+
+    /// Deterministically connects Lutron RA3 rooms to matching floor-plan room polygons using generic name & synonym matching.
+    @discardableResult
+    func autoConnectFloorPlanRooms(silent: Bool = false) -> Int {
+        let rooms = allRooms
+        guard !rooms.isEmpty else { return 0 }
+
+        let synonyms: [String: [String]] = [
+            "living": ["living", "great room", "family", "dining"],
+            "kitchen": ["kitchen"],
+            "entry": ["entry", "foyer", "vestibule", "mudroom"],
+            "vestibule": ["entry", "foyer", "vestibule"],
+            "master": ["master", "primary", "bed 1", "suite 1"],
+            "primary": ["master", "primary", "bed 1"],
+            "bath": ["bath", "bathroom", "powder"],
+            "hall": ["hall", "hallway", "gallery", "corridor"],
+            "gallery": ["gallery", "hallway", "corridor"],
+            "laundry": ["laundry", "utility"],
+            "office": ["office", "study", "den"],
+            "balcony": ["balcony", "terrace", "patio", "deck"]
+        ]
+
+        var matchedCount = 0
+        for fp in apartment.rooms where fp.category != "core" {
+            let fpText = "\(fp.id) \(fp.name) \(fp.shortName ?? "")".lowercased()
+            let fpTokens = Set(fpText.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+
+            var matchedRoomIds: [String] = []
+            for r in rooms {
+                let rLower = r.name.lowercased()
+                let rTokens = Set(rLower.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+
+                // Direct meaningful token overlap (ignore generic words like "room" or single digits alone)
+                let shared = fpTokens.intersection(rTokens).filter { $0.count >= 3 && $0 != "room" }
+                var isMatch = !shared.isEmpty
+
+                // Category-aware common synonym matching
+                if !isMatch {
+                    for (fpKey, rKeywords) in synonyms where fpText.contains(fpKey) {
+                        if rKeywords.contains(where: { rLower.contains($0) }) {
+                            // Keep bathrooms distinct from bedrooms/hallways
+                            if fp.category == "bath" && !rLower.contains("bath") && !rLower.contains("powder") { continue }
+                            if fp.category == "bedroom" && (rLower.contains("bath") || rLower.contains("hall")) { continue }
+                            if fp.category == "circulation" && rLower.contains("bath") { continue }
+                            isMatch = true
+                            break
+                        }
+                    }
+                }
+
+                if isMatch {
+                    matchedRoomIds.append(r.id)
+                }
+            }
+
+            if !matchedRoomIds.isEmpty {
+                userStore.floorPlanRoomLinks[fp.id] = matchedRoomIds
+                matchedCount += 1
+            }
+        }
+
+        saveUserStore()
+        if !silent {
+            statusBanner = "Connected \(matchedCount) rooms to the floor plan"
+            clearStatusBannerSoon()
+        }
+        return matchedCount
+    }
+
+    func roomLiveBrightness(forFloorPlanRoom fpRoomId: String) -> (brightness: Double, anyOn: Bool, avgPercent: Int, isOccupied: Bool) {
+        let rIds = Set(userStore.floorPlanRoomLinks[fpRoomId] ?? [])
+        guard !rIds.isEmpty else { return (0, false, 0, false) }
+
+        let matchingZones = zones.filter { z in
+            rIds.contains(roomId(for: z)) && !isFanOrUnsafeToPulse(z)
+        }
+        let occupied = rIds.contains { areaOccupancy[$0]?.lowercased() == "occupied" }
+        guard !matchingZones.isEmpty else { return (0, false, 0, occupied) }
+
+        var total = 0
+        var anyOn = false
+        for z in matchingZones {
+            let lvl = zoneLevels[z.href] ?? 0
+            total += lvl
+            if lvl > 0 { anyOn = true }
+        }
+        let avg = Int(round(Double(total) / Double(matchingZones.count)))
+        return (Double(avg) / 100.0, anyOn, avg, occupied)
+    }
+
+    func roomLiveAverage(forRoom roomId: String) -> (avgPercent: Int, anyOn: Bool) {
+        let matchingZones = zones.filter { self.roomId(for: $0) == roomId && !isFanOrUnsafeToPulse($0) }
+        guard !matchingZones.isEmpty else { return (0, false) }
+        var total = 0
+        var anyOn = false
+        for z in matchingZones {
+            let lvl = zoneLevels[z.href] ?? 0
+            total += lvl
+            if lvl > 0 { anyOn = true }
+        }
+        return (Int(round(Double(total) / Double(matchingZones.count))), anyOn)
+    }
+
+    func setRoomLiveLevel(roomId: String, level: Int, immediate: Bool = false) {
+        let matchingZones = zones.filter { self.roomId(for: $0) == roomId && !isFanOrUnsafeToPulse($0) }
+        for z in matchingZones {
+            if z.isDimmed {
+                setLiveZoneLevel(z.href, level: level, immediate: immediate)
+            } else if level == 0 || level == 100 {
+                setLiveZoneLevel(z.href, level: level, immediate: true)
+            }
+        }
+    }
+
+    func floorPlanRoom(containingPlanPoint pt: CGPoint) -> RoomZone? {
+        for room in apartment.rooms where room.category != "core" {
+            let poly = room.cgPolygon
+            guard poly.count >= 3 else { continue }
+            var inside = false
+            var j = poly.count - 1
+            for i in 0..<poly.count {
+                let xi = poly[i].x, yi = poly[i].y
+                let xj = poly[j].x, yj = poly[j].y
+                let intersect = ((yi > pt.y) != (yj > pt.y))
+                    && (pt.x < (xj - xi) * (pt.y - yi) / ((yj - yi) == 0 ? 0.0001 : (yj - yi)) + xi)
+                if intersect { inside.toggle() }
+                j = i
+            }
+            if inside { return room }
+        }
+        return nil
+    }
+
+    // MARK: - Room Organization (Create, Delete/Hide, Move Lights & Keypads)
+
+    @discardableResult
+    func createCustomRoom(name: String) -> DimwitRoom {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let custom = CustomRoom(name: trimmed)
+        userStore.customRooms.append(custom)
+        saveUserStore()
+        return DimwitRoom(id: custom.id, name: custom.name, isNativeRA3: false)
+    }
+
+    func renameRoom(id: String, to newName: String) async {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let idx = userStore.customRooms.firstIndex(where: { $0.id == id }) {
+            userStore.customRooms[idx].name = trimmed
+            saveUserStore()
+            statusBanner = "Renamed room to '\(trimmed)'"
+            clearStatusBannerSoon()
+        } else {
+            await renameArea(id, to: trimmed)
+        }
+    }
+
+    func deleteOrHideRoom(id: String, reassignTo fallbackRoomId: String? = nil) {
+        // Reassign any zones/keypads currently in this room if a fallback was chosen
+        if let target = fallbackRoomId, target != id {
+            for z in zones where roomId(for: z) == id {
+                userStore.zoneRoomOverrides[z.href] = target
+            }
+            for kp in keypads where roomId(for: kp) == id {
+                userStore.keypadRoomOverrides[kp.href] = target
+            }
+        }
+
+        if userStore.customRooms.contains(where: { $0.id == id }) {
+            userStore.customRooms.removeAll { $0.id == id }
+            // Clear stale overrides pointing to deleted room
+            userStore.zoneRoomOverrides = userStore.zoneRoomOverrides.filter { $0.value != id }
+            userStore.keypadRoomOverrides = userStore.keypadRoomOverrides.filter { $0.value != id }
+        } else {
+            if !userStore.hiddenAreaHrefs.contains(id) {
+                userStore.hiddenAreaHrefs.append(id)
+            }
+        }
+
+        if selection == .area(id) {
+            selection = .none
+        }
+        saveUserStore()
+    }
+
+    func restoreHiddenArea(_ areaHref: String) {
+        userStore.hiddenAreaHrefs.removeAll { $0 == areaHref }
+        saveUserStore()
+    }
+
+    func moveZone(_ zoneHref: String, toRoom roomId: String) {
+        let targets = linkedLightGroup(for: zoneHref)?.zoneHrefs ?? [zoneHref]
+        for zh in targets {
+            if let zone = zoneByHref[zh], zone.areaHref == roomId {
+                userStore.zoneRoomOverrides.removeValue(forKey: zh)
+            } else {
+                userStore.zoneRoomOverrides[zh] = roomId
+            }
+        }
+        saveUserStore()
+    }
+
+    func moveKeypad(_ keypadHref: String, toRoom roomId: String) {
+        if let kp = keypadByHref[keypadHref], kp.areaHref == roomId {
+            userStore.keypadRoomOverrides.removeValue(forKey: keypadHref)
+        } else {
+            userStore.keypadRoomOverrides[keypadHref] = roomId
+        }
+        saveUserStore()
+    }
+
+    private func clearStatusBannerSoon() {
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            if !self.isSyncing {
+                self.statusBanner = nil
+            }
+        }
+    }
+
+    private func pushTargetsToHardwarePreset(
+        presetHref: String,
+        targets: [BehaviorTarget],
+        markPointerKey: String?
+    ) async {
+        guard let client = leapClient else {
+            lastError = "Not connected to RadioRA 3 processor"
+            return
+        }
+        isSyncing = true
+        lastError = nil
+        defer { isSyncing = false }
+
+        do {
+            let current = assignmentsByPreset[presetHref] ?? []
+            let synced = try await LEAPSyncEngine.syncPreset(
+                client: client,
+                presetHref: presetHref,
+                desiredTargets: targets,
+                currentAssignments: current
+            )
+            assignmentsByPreset[presetHref] = synced
+            if let key = markPointerKey,
+               let pIdx = userStore.pointers.firstIndex(where: { $0.id == key }) {
+                userStore.pointers[pIdx].lastSyncedAt = Date()
+            }
+            rebuildIndices()
+            saveUserStore()
+            saveSystemCache()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+}
