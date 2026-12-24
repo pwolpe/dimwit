@@ -973,6 +973,18 @@ private struct KeypadInspectorView: View {
 
                             Divider()
 
+                            let isHid = appState.isHiddenControl(keypad.href)
+                            Button {
+                                appState.setHiddenControl(!isHid, for: keypad.href)
+                            } label: {
+                                Label(
+                                    isHid ? "Show Normally on Plan" : "Mark as Hidden Load Bank",
+                                    systemImage: isHid ? "eye" : "eye.slash"
+                                )
+                            }
+
+                            Divider()
+
                             Button(role: .destructive) {
                                 appState.removeKeypadPin(keypad.href)
                             } label: {
@@ -1014,6 +1026,19 @@ private struct KeypadInspectorView: View {
                         }
                         .controlSize(.regular)
                         .help("Group with another switch or keypad in the same physical wallbox")
+                    }
+
+                    if appState.isHiddenControl(keypad.href) {
+                        Button {
+                            appState.setHiddenControl(false, for: keypad.href)
+                        } label: {
+                            Label("Hidden", systemImage: "eye.slash")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Concealed behind door/art/closet — click to show normally on floor plan")
                     }
 
                     Spacer(minLength: 0)

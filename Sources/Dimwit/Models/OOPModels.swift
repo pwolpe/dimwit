@@ -322,6 +322,7 @@ struct DimwitUserStore: Codable, Sendable {
     var resolvedPhotoFiles: [String: String] = [:]          // filename -> "placed:<wbId>" | "skipped" | "duplicate"
     var customWallboxGroups: [CustomWallboxGroup] = []      // User-grouped multi-gang wallboxes
     var ungroupedDeviceHrefs: [String] = []                 // RA3 station devices manually split into standalone
+    var hiddenControlHrefs: [String] = []                   // Concealed load banks (inside pantry / closet / behind art)
 
     enum CodingKeys: String, CodingKey {
         case host, certsDirectory, behaviors, pointers, mirrorGroups, linkedLightGroups
@@ -330,7 +331,7 @@ struct DimwitUserStore: Codable, Sendable {
         case customRooms, hiddenAreaHrefs, zoneRoomOverrides, keypadRoomOverrides
         case deviceFinishes, buttonEngravings, floorPlanRoomLinks, zoneMinLevels
         case lastPhotoFolderPath, resolvedPhotoFiles
-        case customWallboxGroups, ungroupedDeviceHrefs
+        case customWallboxGroups, ungroupedDeviceHrefs, hiddenControlHrefs
     }
 
     init() {}
@@ -361,6 +362,7 @@ struct DimwitUserStore: Codable, Sendable {
         resolvedPhotoFiles = try c.decodeIfPresent([String: String].self, forKey: .resolvedPhotoFiles) ?? [:]
         customWallboxGroups = try c.decodeIfPresent([CustomWallboxGroup].self, forKey: .customWallboxGroups) ?? []
         ungroupedDeviceHrefs = try c.decodeIfPresent([String].self, forKey: .ungroupedDeviceHrefs) ?? []
+        hiddenControlHrefs = try c.decodeIfPresent([String].self, forKey: .hiddenControlHrefs) ?? []
     }
 }
 

@@ -583,6 +583,26 @@ final class AppState {
         saveUserStore()
     }
 
+    func isHiddenControl(_ deviceHref: String) -> Bool {
+        userStore.hiddenControlHrefs.contains(deviceHref)
+    }
+
+    func isHiddenWallbox(_ devices: [LutronKeypadDevice]) -> Bool {
+        !devices.isEmpty && devices.allSatisfy { userStore.hiddenControlHrefs.contains($0.href) }
+    }
+
+    func setHiddenControl(_ hidden: Bool, for deviceHref: String) {
+        let targets: [String] = keypadByHref[deviceHref].map { wallboxSiblings(for: $0).map(\.href) } ?? [deviceHref]
+        if hidden {
+            for h in targets where !userStore.hiddenControlHrefs.contains(h) {
+                userStore.hiddenControlHrefs.append(h)
+            }
+        } else {
+            userStore.hiddenControlHrefs.removeAll { targets.contains($0) }
+        }
+        saveUserStore()
+    }
+
     /// Other controls in the same room eligible to be grouped into a multi-gang wallbox with `keypad`.
     func gangCandidates(for keypad: LutronKeypadDevice) -> [LutronKeypadDevice] {
         guard !keypad.isOccupancySensor else { return [] }
@@ -3905,7 +3925,7 @@ final class AppState {
             roleBadge = isOccupied(kp) ? "Motion Sensor · Occupied" : "Motion Sensor"
             roleColor = "teal"
         } else if isDimmerOnly {
-            roleBadge = "Hardwired Dimmer"
+            roleBadge = isHiddenControl(kp.href) ? "Hidden Dimmer Bank" : "Hardwired Dimmer"
             roleColor = "green"
         } else if isHybrid {
             roleBadge = "Hybrid Keypad"

@@ -255,12 +255,14 @@ struct FloorPlanCanvasView: View {
                         }
                     }()
                     let titleLabel = gangDevs.count > 1 ? appState.gangDisplayName(for: gangDevs) : appState.displayName(for: keypad)
+                    let isHiddenBank = appState.isHiddenWallbox(gangDevs)
 
                     KeypadPinView(
                         keypad: keypad,
                         gangDevices: gangDevs,
                         displayTitle: titleLabel,
                         isOccupiedSensor: keypad.isOccupancySensor && appState.isOccupied(keypad),
+                        isHiddenBank: isHiddenBank,
                         isSelected: isGangSelected,
                         isHighlighted: isGangHighlighted,
                         isPulsing: isGangPulsing,
@@ -1846,6 +1848,7 @@ private struct KeypadPinView: View {
     let gangDevices: [LutronKeypadDevice]
     let displayTitle: String
     var isOccupiedSensor: Bool = false
+    var isHiddenBank: Bool = false
     let isSelected: Bool
     let isHighlighted: Bool
     let isPulsing: Bool
@@ -1932,7 +1935,15 @@ private struct KeypadPinView: View {
                         .padding(.horizontal, padH)
                         .padding(.vertical, padV)
                         .background(bodyFill, in: RoundedRectangle(cornerRadius: isActive ? 4.5 : 3))
-                        .overlay(RoundedRectangle(cornerRadius: isActive ? 4.5 : 3).stroke(bodyStroke, lineWidth: strokeW))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: isActive ? 4.5 : 3)
+                                .stroke(
+                                    bodyStroke,
+                                    style: isHiddenBank && !isActive
+                                        ? StrokeStyle(lineWidth: 0.9, dash: [2.5, 2])
+                                        : StrokeStyle(lineWidth: strokeW)
+                                )
+                        )
                         .shadow(color: shadowColor, radius: isActive ? 5 : 0)
                     } else {
                         let w: CGFloat = isActive ? (isDimmerOnly ? 14 : 18) : (isDimmerOnly ? 9 : 11)
@@ -1997,7 +2008,7 @@ private struct KeypadPinView: View {
                             .offset(x: 3, y: -3)
                     }
                 }
-                .opacity(isActive ? 1.0 : 0.72)
+                .opacity(isActive ? 1.0 : (isHiddenBank ? 0.34 : 0.72))
 
                 if let tag = sharedPeerTag {
                     Text(tag)
