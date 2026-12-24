@@ -501,9 +501,6 @@ private struct ZoneInspectorView: View {
                     .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
                 }
 
-                // AI Plain-English Setup Explainer
-                EntityAIExplainerCard(entityKey: primaryHref)
-
                 // Physical Light Dots on Floor Plan (supports placing each linked circuit separately!)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
@@ -1242,9 +1239,6 @@ private struct KeypadInspectorView: View {
                     .padding(9)
                     .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
                 }
-
-                // 7. AI Plain-English Setup Explainer
-                EntityAIExplainerCard(entityKey: keypad.href)
             }
             .padding(13)
         }
@@ -3453,67 +3447,6 @@ private struct InlineEditableField: View {
         if trimmed != value {
             onCommit(trimmed)
         }
-    }
-}
-
-// MARK: - On-Demand AI Plain-English Setup Explainer Card
-
-private struct EntityAIExplainerCard: View {
-    @Environment(AppState.self) private var appState
-    let entityKey: String
-
-    var body: some View {
-        let cached = appState.aiExplanationCache[entityKey]
-        let isBusy = appState.aiExplainingKey == entityKey
-
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles")
-                    .font(.caption)
-                    .foregroundStyle(.purple)
-                Text("How This Is Connected")
-                    .font(.caption.weight(.semibold))
-                Spacer()
-                if isBusy {
-                    ProgressView()
-                        .controlSize(.mini)
-                } else if cached != nil {
-                    Button {
-                        Task { await appState.explainEntityWithAI(entityKey: entityKey, forceRefresh: true) }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.caption2)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Refresh AI explanation")
-                } else {
-                    Button("Explain with AI") {
-                        Task { await appState.explainEntityWithAI(entityKey: entityKey) }
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.purple)
-                    .controlSize(.mini)
-                }
-            }
-
-            if let text = cached {
-                Text(text)
-                    .font(.caption)
-                    .foregroundStyle(.primary.opacity(0.92))
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if let err = appState.aiExplanationError, isBusy == false {
-                Text(err)
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-            } else if !isBusy {
-                Text("Get a plain-English summary of this device’s hardwired dimmer, linked lights, and keypad controls.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(9)
-        .background(Color.purple.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.purple.opacity(0.24), lineWidth: 1))
     }
 }
 

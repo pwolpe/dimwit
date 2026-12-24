@@ -229,9 +229,6 @@ final class AppState {
     var controlFilter: ControlTypeFilter = .keypads
     var floorPlanPinFilter: FloorPlanPinFilter = .all
     var showWallDimmersInSidebar: Bool = true
-    var aiExplanationCache: [String: String] = [:]
-    var aiExplainingKey: String?
-    var aiExplanationError: String?
     var mirrorPickSourceHref: String?      // when non-nil, compatible keypads pulse on Floor Plan!
     var lightLinkPickSourceHref: String?   // when non-nil, compatible lights pulse warm gold on Floor Plan!
     var pendingMirrorLink: PendingMirrorLink?
@@ -4060,79 +4057,5 @@ final class AppState {
             highlightedZones: hiZones,
             highlightedKeypads: hiKeypads
         )
-    }
-
-    /// On-demand Gemini plain-English explanation of any light, dimmer, keypad, or sensor.
-    func explainEntityWithAI(entityKey: String, forceRefresh: Bool = false) async {
-        if !forceRefresh, aiExplanationCache[entityKey] != nil { return }
-        let apiKey = GeminiCopilotService.loadAPIKey()
-        guard !apiKey.isEmpty else {
-            aiExplanationError = "Add your Gemini API key in ✨ Assistant → Gemini Copilot first."
-            return
-        }
-
-        let summary: HoverXRaySummary?
-        var extraLines: [String] = []
-        if let z = zoneByHref[entityKey] {
-            summary = hoverSummary(forZone: entityKey)
-            if let trim = lowEndTrim(for: primaryZoneHref(for: entityKey)) {
-                extraLines.append("Low-End Trim minimum brightness: \(trim)%")
-            }
-            if let grp = linkedLightGroup(for: entityKey) {
-                let members = grp.zoneHrefs.compactMap { zh -> String? in
-                    guard let mz = zoneByHref[zh] else { return nil }
-                    let hw = allWallControls.filter { $0.localZoneHrefs.contains(zh) }.map { "\(roomName(for: $0)) · \(displayName(for: $0))" }.joined(separator: ", ")
-                    return "\(mz.name) (hardwired dimmer: \(hw.isEmpty ? "remote/unknown" : hw))"
-                }
-                extraLines.append("Linked Light group '\(grp.name)' members: \(members.joined(separator: "; "))")
-            }
-            let refs = controllersByZone[entityKey] ?? []
-            if !refs.isEmpty {
-                let details = refs.prefix(8).map { "\($0.keypad.areaName) · \(displayName(for: $0.keypad)) [\($0.button.displayLabel) -> \($0.assignment.summaryValue)]" }
-                extraLines.append("Controlling buttons: \(details.joined(separator: "; "))")
-            }
-            _ = z
-        } else if let kp = keypadByHref[entityKey] {
-            summary = hoverSummary(forKeypad: entityKey)
-            let btnDetails = kp.programmedButtons.map { btn -> String in
-                let pHref = btn.primaryPresetHref
-                let count = pHref.flatMap { assignmentsByPreset[$0]?.count } ?? 0
-                return "\(btn.displayLabel) (\(count) lights)"
-            }
-            if !btnDetails.isEmpty {
-                extraLines.append("Keypad buttons: \(btnDetails.joined(separator: ", "))")
-            }
-            if kp.isOccupancySensor {
-                let occ = kp.occupiedPresetHref.flatMap { assignmentsByPreset[$0] }?.count ?? 0
-                let unocc = kp.unoccupiedPresetHref.flatMap { assignmentsByPreset[$0] }?.count ?? 0
-                extraLines.append("Occupancy presets: Occupied (\(occ) lights), Unoccupied (\(unocc) lights)")
-            }
-        } else {
-            summary = nil
-        }
-
-        guard let summary else { return }
-
-        var context = """
-        Device: \(summary.title)
-        Room: \(summary.subtitle)
-        Role: \(summary.roleBadge)
-        Electricity: \(summary.electricityLine ?? "N/A")
-        Links: \(summary.linkLine ?? "None")
-        Wireless: \(summary.wirelessLine ?? "None")
-        """
-        if !extraLines.isEmpty {
-            context += "\nDetails:\n" + extraLines.joined(separator: "\n")
-        }
-
-        aiExplainingKey = entityKey
-        aiExplanationError = nil
-        do {
-            let text = try await GeminiCopilotService.explainEntity(contextSummary: context, apiKey: apiKey)
-            aiExplanationCache[entityKey] = text
-        } catch {
-            aiExplanationError = error.localizedDescription
-        }
-        aiExplainingKey = nil
     }
 }
