@@ -3387,13 +3387,7 @@ final class AppState {
     }
 
     func setFinish(_ finish: FaceplateFinish, for deviceHref: String) {
-        if let kp = keypadByHref[deviceHref] {
-            for sib in wallboxSiblings(for: kp) {
-                userStore.deviceFinishes[sib.href] = finish.rawValue
-            }
-        } else {
-            userStore.deviceFinishes[deviceHref] = finish.rawValue
-        }
+        userStore.deviceFinishes[deviceHref] = finish.rawValue
         saveUserStore()
     }
 

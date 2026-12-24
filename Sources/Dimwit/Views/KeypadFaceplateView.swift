@@ -278,30 +278,19 @@ struct KeypadFaceplateView: View {
 
         if embeddedInMultiGang {
             // Just the Decora/Claro cutout insert, ready to sit inside MultiGangWallplateView!
-            ZStack {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(finish.insertBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .stroke(finish.bezelGroove, lineWidth: 1.0)
-                    )
-
-                hardwareInnerLayout(width: innerW - 3, height: innerH - 3)
-                    .padding(1.5)
-            }
-            .frame(width: innerW, height: innerH)
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(finish.plateBackground)
-                    .frame(width: plateWidth, height: plateHeight)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(finish.plateBorder, lineWidth: 1)
-                    )
-                    .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
-
-                // Exact Decora/Claro inner cutout (1.31" × 2.63")
+            if hardwareFamily.isPico {
+                // Real Pico sits in its own crisp outer white/colored shell inside the wallplate opening!
+                ZStack {
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .fill(finish.plateBackground)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                .stroke(Color.black.opacity(0.26), lineWidth: 0.9)
+                        )
+                    picoShellContent(width: innerW, height: innerH)
+                }
+                .frame(width: innerW, height: innerH)
+            } else {
                 ZStack {
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(finish.insertBackground)
@@ -314,21 +303,88 @@ struct KeypadFaceplateView: View {
                         .padding(1.5)
                 }
                 .frame(width: innerW, height: innerH)
+            }
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(finish.plateBackground)
+                    .frame(width: plateWidth, height: plateHeight)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(finish.plateBorder, lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
 
-                // Subtle Lutron embossed wordmark
-                VStack {
-                    Spacer()
-                    Text("LUTRON")
-                        .font(.system(size: 5, weight: .semibold))
-                        .tracking(1.6)
-                        .foregroundStyle(finish.isLightSurface ? Color.black.opacity(0.20) : Color.white.opacity(0.22))
-                        .padding(.bottom, 12)
+                // Exact Decora/Claro inner cutout (1.31" × 2.63")
+                if hardwareFamily.isPico {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                            .fill(finish.plateBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                    .stroke(finish.bezelGroove, lineWidth: 1.0)
+                            )
+                        picoShellContent(width: innerW, height: innerH)
+                    }
+                    .frame(width: innerW, height: innerH)
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(finish.insertBackground)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                    .stroke(finish.bezelGroove, lineWidth: 1.0)
+                            )
+
+                        hardwareInnerLayout(width: innerW - 3, height: innerH - 3)
+                            .padding(1.5)
+                    }
+                    .frame(width: innerW, height: innerH)
                 }
-                .frame(width: plateWidth, height: plateHeight)
-                .allowsHitTesting(false)
+
+                // Subtle Lutron embossed wordmark (non-Pico Claro plates)
+                if !hardwareFamily.isPico {
+                    VStack {
+                        Spacer()
+                        Text("LUTRON")
+                            .font(.system(size: 5, weight: .semibold))
+                            .tracking(1.6)
+                            .foregroundStyle(finish.isLightSurface ? Color.black.opacity(0.20) : Color.white.opacity(0.22))
+                            .padding(.bottom, 12)
+                    }
+                    .frame(width: plateWidth, height: plateHeight)
+                    .allowsHitTesting(false)
+                }
             }
             .help("True-to-scale 2.94\" × 4.69\" · Click any button to edit · Double-click to press")
         }
+    }
+
+    /// Authentic Lutron Pico inner shell with left-margin status LED pinhole and inset buttons!
+    private func picoShellContent(width: CGFloat, height: CGFloat) -> some View {
+        let isPressedAny = appState.lastPressedKeypadHref == keypad.href
+        let leftMargin = max(5.5, width * 0.14)
+        let rightMargin = max(3.5, width * 0.08)
+        let vertMargin = max(4.0, height * 0.045)
+        let btnW = max(16, width - leftMargin - rightMargin)
+        let btnH = max(24, height - vertMargin * 2)
+
+        return ZStack(alignment: .topLeading) {
+            // Tiny dark LED pinhole in upper-left white Pico bezel (lights green on press)
+            Circle()
+                .fill(isPressedAny ? Color.green : Color(white: 0.22))
+                .frame(width: 2.6, height: 2.6)
+                .shadow(color: isPressedAny ? Color.green : .clear, radius: 2)
+                .padding(.top, vertMargin + 4)
+                .padding(.leading, (leftMargin - 2.6) / 2.0)
+                .allowsHitTesting(false)
+
+            hardwareInnerLayout(width: btnW, height: btnH)
+                .frame(width: btnW, height: btnH)
+                .padding(.leading, leftMargin)
+                .padding(.top, vertMargin)
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
     }
 
     // MARK: - Model-Specific True-Scale Layouts
@@ -514,24 +570,24 @@ struct KeypadFaceplateView: View {
         .padding(.vertical, 1)
     }
 
-    /// Authentic Lutron Architectural Pico 3-Button with Raise/Lower (PJ2-3BRL-GWG-L01 / GWH-L01):
-    /// Iconic diagonal split Raise (△) / Lower (▽) hugging the centered circular Favorite button,
-    /// top-left open square (On), top-left hatched square (Off), and Lutron GWG two-tone white/gray.
+    /// Authentic Lutron Lighting Pico 3-Button with Raise/Lower (PJ2-3BRL-GWG-L01 / GWH-L01):
+    /// Top-left radiant lightbulb (On), bottom-left -> top-right diagonal Raise (△) / Lower (▽)
+    /// hugging the centered circular Favorite button, and top-left plain lightbulb + LUTRON (Off).
     private func pico3BRLLayout(height: CGFloat) -> some View {
-        let gap: CGFloat = 2.0
+        let gap: CGFloat = 2.4
         let endH = height * 0.255
         let middleH = height - endH * 2 - gap * 2
-        let favDia = min(middleH * 0.44, picoWidth * 0.50)
-        let notchRadius = favDia / 2.0 + 1.8
+        let favDia = min(middleH * 0.44, picoWidth * 0.42)
+        let notchRadius = favDia / 2.0 + 1.6
         let isTwoToneGray = (finish == .whiteGray)
 
         return VStack(spacing: gap) {
-            // 1. Top Button (On — crisp outlined square top-left, White on GWG)
+            // 1. Top Button (On — radiant lightbulb top-left, White on GWG)
             if let onBtn = button(number: 0) {
-                picoSquareEndButton(
+                picoLightEndButton(
                     btn: onBtn,
                     height: endH,
-                    hatched: false,
+                    symbol: "lightbulb.max",
                     useAccentGray: false,
                     showLutronMark: false
                 )
@@ -562,12 +618,12 @@ struct KeypadFaceplateView: View {
             .frame(maxWidth: .infinity)
             .frame(height: middleH)
 
-            // 5. Bottom Button (Off — diagonally hatched square top-left + LUTRON bottom-left, Gray on GWG)
+            // 5. Bottom Button (Off — plain lightbulb top-left + LUTRON bottom-left, Gray on GWG)
             if let offBtn = button(number: 2) {
-                picoSquareEndButton(
+                picoLightEndButton(
                     btn: offBtn,
                     height: endH,
-                    hatched: true,
+                    symbol: "lightbulb",
                     useAccentGray: isTwoToneGray,
                     showLutronMark: true
                 )
@@ -588,15 +644,15 @@ struct KeypadFaceplateView: View {
     }
 
     private func pico2BLayout(height: CGFloat) -> some View {
-        let gap: CGFloat = 2.0
+        let gap: CGFloat = 2.4
         let btnH = (height - gap) / 2.0
         let isTwoToneGray = (finish == .whiteGray)
         return VStack(spacing: gap) {
             if let onBtn = button(number: 0) {
-                picoSquareEndButton(btn: onBtn, height: btnH, hatched: false, useAccentGray: false, showLutronMark: false)
+                picoLightEndButton(btn: onBtn, height: btnH, symbol: "lightbulb.max", useAccentGray: false, showLutronMark: false)
             }
             if let offBtn = button(number: 2) {
-                picoSquareEndButton(btn: offBtn, height: btnH, hatched: true, useAccentGray: isTwoToneGray, showLutronMark: true)
+                picoLightEndButton(btn: offBtn, height: btnH, symbol: "lightbulb", useAccentGray: isTwoToneGray, showLutronMark: true)
             }
         }
     }
@@ -815,11 +871,11 @@ struct KeypadFaceplateView: View {
         }
     }
 
-    /// Top/Bottom Architectural Pico button with Lutron L01 open square (On) or hatched square (Off).
-    private func picoSquareEndButton(
+    /// Top/Bottom Lutron L01 Lighting Pico button: top-left radiant bulb (On) or plain bulb + LUTRON (Off).
+    private func picoLightEndButton(
         btn: LutronButton,
         height: CGFloat,
-        hatched: Bool,
+        symbol: String,
         useAccentGray: Bool,
         showLutronMark: Bool
     ) -> some View {
@@ -829,34 +885,35 @@ struct KeypadFaceplateView: View {
             ? finish.buttonSelectedFill
             : (useAccentGray ? finish.picoAccentGrayFill : finish.buttonFill)
         let iconColor: Color = isSelected
-            ? finish.textColor.opacity(0.75)
-            : (useAccentGray ? Color.white.opacity(0.78) : Color(white: 0.56))
+            ? finish.textColor.opacity(0.78)
+            : (useAccentGray ? Color.white.opacity(0.80) : Color(white: 0.54))
         let strokeColor: Color = (isSelected || isPressedLive) ? Color.cyan : finish.subtleDivider
-        let iconSide = max(8.5, min(11.5, height * 0.27))
+        let iconFontSize = max(8.5, min(11.5, height * 0.30))
 
         return ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 1.6, style: .continuous)
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                 .fill(fillGradient)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 1.6, style: .continuous)
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                         .stroke(strokeColor, lineWidth: (isSelected || isPressedLive) ? 1.5 : 0.65)
                 )
 
-            PicoSquareGlyph(hatched: hatched, strokeColor: iconColor)
-                .frame(width: iconSide, height: iconSide)
-                .padding(.top, max(5, height * 0.16))
-                .padding(.leading, 6)
+            Image(systemName: symbol)
+                .font(.system(size: iconFontSize, weight: .light))
+                .foregroundStyle(iconColor)
+                .padding(.top, max(3.5, height * 0.12))
+                .padding(.leading, 4.5)
 
             if showLutronMark {
                 VStack {
                     Spacer()
                     HStack {
                         Text("LUTRON")
-                            .font(.system(size: max(4.2, ptPerInch * 0.095), weight: .bold))
-                            .tracking(0.6)
+                            .font(.system(size: max(4.0, ptPerInch * 0.088), weight: .bold))
+                            .tracking(0.5)
                             .foregroundStyle(useAccentGray && !isSelected ? Color.white.opacity(0.68) : finish.textColor.opacity(0.38))
-                            .padding(.leading, 6)
-                            .padding(.bottom, 4)
+                            .padding(.leading, 4.5)
+                            .padding(.bottom, 3)
                         Spacer()
                     }
                 }
@@ -1048,7 +1105,12 @@ struct MultiGangWallplateView: View {
 
     @State private var dropTargetHref: String?
 
+    /// Shared outer Claro wallplate finish (uses the first hardwired/non-Pico device's finish so a
+    /// Gray wallplate can hold Gray Maestros AND a White/Gray Pico cleanly, just like real life!).
     private var finish: FaceplateFinish {
+        if let primary = devices.first(where: { !$0.deviceType.lowercased().contains("pico") }) {
+            return appState.finish(for: primary.href)
+        }
         if let first = devices.first { return appState.finish(for: first.href) }
         return .white
     }
@@ -1125,7 +1187,7 @@ struct MultiGangWallplateView: View {
             keypad: dev,
             embeddedInMultiGang: true,
             ptPerInch: ptPerInch,
-            sharedFinishOverride: finish
+            sharedFinishOverride: nil
         )
         .overlay(
             RoundedRectangle(cornerRadius: 3, style: .continuous)
@@ -1243,33 +1305,6 @@ private struct PicoDiagonalButtonShape: Shape {
             p.closeSubpath()
         }
         return p
-    }
-}
-
-/// Crisp Lutron L01 open square (On) or 45-degree diagonally hatched square (Off).
-private struct PicoSquareGlyph: View {
-    let hatched: Bool
-    let strokeColor: Color
-
-    var body: some View {
-        ZStack {
-            if hatched {
-                Canvas { ctx, size in
-                    var lines = Path()
-                    let step: CGFloat = 2.6
-                    var x: CGFloat = -size.height
-                    while x < size.width + size.height {
-                        lines.move(to: CGPoint(x: x, y: size.height))
-                        lines.addLine(to: CGPoint(x: x + size.height, y: 0))
-                        x += step
-                    }
-                    ctx.stroke(lines, with: .color(strokeColor.opacity(0.85)), lineWidth: 0.7)
-                }
-                .clipShape(Rectangle())
-            }
-            Rectangle()
-                .stroke(strokeColor, lineWidth: 1.0)
-        }
     }
 }
 
