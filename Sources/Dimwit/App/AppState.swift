@@ -85,6 +85,24 @@ enum PlacementTarget: Equatable, Hashable {
     case keypad(String)
 }
 
+struct BlueprintSnapGuide: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case roomCenter
+        case wallHug
+        case alignSibling
+    }
+    let id = UUID()
+    let kind: Kind
+    let from: CGPoint
+    let to: CGPoint
+}
+
+struct BlueprintSnapResult: Equatable {
+    let point: CGPoint
+    let guides: [BlueprintSnapGuide]
+    let badge: String?
+}
+
 enum ScenePaintOrigin: Equatable {
     case behavior(UUID)
     case button(buttonHref: String, slot: PresetSlot)
@@ -1301,9 +1319,14 @@ final class AppState {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
 
-        if let data = try? Data(contentsOf: userStoreURL),
-           let store = try? decoder.decode(DimwitUserStore.self, from: data) {
-            self.userStore = store
+        if let data = try? Data(contentsOf: userStoreURL) {
+            if let store = try? decoder.decode(DimwitUserStore.self, from: data) {
+                self.userStore = store
+            } else {
+                // Never silently lose a user's store on decode error — preserve a timestamped backup!
+                let backup = appSupportDir.appendingPathComponent("user_store.backup.\(Int(Date().timeIntervalSince1970)).json")
+                try? data.write(to: backup, options: .atomic)
+            }
         }
 
         if let data = try? Data(contentsOf: systemCacheURL),
@@ -2766,7 +2789,7 @@ final class AppState {
         }
     }
 
-    func placePin(for target: PlacementTarget, at point: CGPoint) {
+    func placePin(for target: PlacementTarget, at point: CGPoint, bypassSnap: Bool = false) {
         let stayInRoom: Bool = {
             if case .area = selection { return true }
             return false
@@ -2774,9 +2797,10 @@ final class AppState {
 
         switch target {
         case .fixture(let zHref, let kind):
-            // Simple, single-click architectural dot placement (no multi-click lines)
+            // Magnetic architectural placement (snaps to room center, wall-hug, sibling alignment, or 0.5' grid)
+            let snapped = snapFixturePoint(point, bypassSnap: bypassSnap)
             let normalizedKind: FixtureVisualKind = kind.isLinear ? .downlight : kind
-            let fx = ZoneFixture(kind: normalizedKind, x: point.x, y: point.y)
+            let fx = ZoneFixture(kind: normalizedKind, x: snapped.point.x, y: snapped.point.y)
             userStore.zoneFixtures[zHref, default: []].append(fx)
             placementTarget = nil
             if stayInRoom {
@@ -2786,7 +2810,8 @@ final class AppState {
             }
         case .keypad(let href):
             let isSensor = keypadByHref[href]?.isOccupancySensor ?? false
-            let finalPt = isSensor ? point : snapPointToNearestWall(point).point
+            let excl = keypadByHref[href].map { Set(wallboxSiblings(for: $0).map(\.href)) } ?? [href]
+            let finalPt = snapWallControlPoint(point, excludingDeviceHrefs: excl, isSensor: isSensor, bypassSnap: bypassSnap).point
             let pin = PlanPin(x: finalPt.x, y: finalPt.y)
             if let kp = keypadByHref[href] {
                 for sib in wallboxSiblings(for: kp) {
@@ -2805,55 +2830,331 @@ final class AppState {
         saveUserStore()
     }
 
-    /// Snaps a plan-coordinate point onto the nearest architectural wall if within `maxDistance` feet.
-    func snapPointToNearestWall(_ pt: CGPoint, maxDistance: Double = 1.15) -> (point: CGPoint, isHorizontalWall: Bool, snapped: Bool) {
-        var bestPt = pt
-        var bestDist = maxDistance
-        var bestHoriz = true
-        var didSnap = false
+    /// Magnetic architectural snapping for lights & ceiling fixtures:
+    /// Room Center -> Centerlines -> Wall-Hug (~8" off wall) -> Sibling Alignment & Equal Spacing -> 0.5' Grid.
+    func snapFixturePoint(
+        _ rawPt: CGPoint,
+        excludingFixtureId: UUID? = nil,
+        bypassSnap: Bool = false
+    ) -> BlueprintSnapResult {
+        if bypassSnap {
+            return BlueprintSnapResult(point: rawPt, guides: [], badge: "Freehand")
+        }
 
-        for wall in apartment.walls {
-            let ax = wall.isHorizontal ? min(wall.x1, wall.x2) : (wall.x1 + wall.x2) / 2.0
-            let ay = wall.isHorizontal ? (wall.y1 + wall.y2) / 2.0 : min(wall.y1, wall.y2)
-            let bx = wall.isHorizontal ? max(wall.x1, wall.x2) : (wall.x1 + wall.x2) / 2.0
-            let by = wall.isHorizontal ? (wall.y1 + wall.y2) / 2.0 : max(wall.y1, wall.y2)
+        var x = Double(rawPt.x)
+        var y = Double(rawPt.y)
+        var snappedX = false
+        var snappedY = false
+        var guides: [BlueprintSnapGuide] = []
+        var badges: [String] = []
 
-            let vx = bx - ax
-            let vy = by - ay
-            let lenSq = vx * vx + vy * vy
-            let t: Double
-            if lenSq < 0.0001 {
-                t = 0
+        // 1. Room Center & Centerlines
+        if let fpRoom = floorPlanRoom(containingPlanPoint: rawPt) {
+            let poly = fpRoom.cgPolygon
+            let rMinX = poly.map { Double($0.x) }.min() ?? (x - 4)
+            let rMaxX = poly.map { Double($0.x) }.max() ?? (x + 4)
+            let rMinY = poly.map { Double($0.y) }.min() ?? (y - 4)
+            let rMaxY = poly.map { Double($0.y) }.max() ?? (y + 4)
+
+            let cx = fpRoom.labelPos.count >= 2 ? fpRoom.labelPos[0] : (rMinX + rMaxX) / 2.0
+            let cy = fpRoom.labelPos.count >= 2 ? fpRoom.labelPos[1] : (rMinY + rMaxY) / 2.0
+
+            if abs(x - cx) <= 0.95 && abs(y - cy) <= 0.95 {
+                x = cx
+                y = cy
+                snappedX = true
+                snappedY = true
+                guides.append(BlueprintSnapGuide(kind: .roomCenter, from: CGPoint(x: rMinX, y: cy), to: CGPoint(x: rMaxX, y: cy)))
+                guides.append(BlueprintSnapGuide(kind: .roomCenter, from: CGPoint(x: cx, y: rMinY), to: CGPoint(x: cx, y: rMaxY)))
+                badges.append("Room Center")
             } else {
-                t = max(0, min(1, ((Double(pt.x) - ax) * vx + (Double(pt.y) - ay) * vy) / lenSq))
-            }
-            let cx = ax + t * vx
-            let cy = ay + t * vy
-            let dist = hypot(Double(pt.x) - cx, Double(pt.y) - cy)
-            if dist < bestDist {
-                bestDist = dist
-                bestPt = CGPoint(x: cx, y: cy)
-                bestHoriz = wall.isHorizontal
-                didSnap = true
+                if abs(x - cx) <= 0.48 {
+                    x = cx
+                    snappedX = true
+                    guides.append(BlueprintSnapGuide(kind: .roomCenter, from: CGPoint(x: cx, y: rMinY), to: CGPoint(x: cx, y: rMaxY)))
+                    badges.append("Centerline")
+                }
+                if abs(y - cy) <= 0.48 {
+                    y = cy
+                    snappedY = true
+                    guides.append(BlueprintSnapGuide(kind: .roomCenter, from: CGPoint(x: rMinX, y: cy), to: CGPoint(x: rMaxX, y: cy)))
+                    if !badges.contains("Centerline") { badges.append("Centerline") }
+                }
             }
         }
 
-        return (bestPt, bestHoriz, didSnap)
+        // 2. Wall-Hug Magnet (~0.65 ft / ~8" inside any wall face)
+        let wallHugOffset = 0.65
+        var bestVertDist = 1.25
+        var bestVertX: Double?
+        var bestVertSpan: (Double, Double)?
+        var bestHorizDist = 1.25
+        var bestHorizY: Double?
+        var bestHorizSpan: (Double, Double)?
+
+        for wall in apartment.walls {
+            let wMinX = min(wall.x1, wall.x2)
+            let wMaxX = max(wall.x1, wall.x2)
+            let wMinY = min(wall.y1, wall.y2)
+            let wMaxY = max(wall.y1, wall.y2)
+            if wall.isHorizontal {
+                guard !snappedY, x >= wMinX - 0.35, x <= wMaxX + 0.35 else { continue }
+                let midY = (wMinY + wMaxY) / 2.0
+                let faceY = y >= midY ? wMaxY : wMinY
+                let dist = abs(y - faceY)
+                if dist < bestHorizDist {
+                    bestHorizDist = dist
+                    bestHorizY = y >= midY ? (wMaxY + wallHugOffset) : (wMinY - wallHugOffset)
+                    bestHorizSpan = (wMinX, wMaxX)
+                }
+            } else {
+                guard !snappedX, y >= wMinY - 0.35, y <= wMaxY + 0.35 else { continue }
+                let midX = (wMinX + wMaxX) / 2.0
+                let faceX = x >= midX ? wMaxX : wMinX
+                let dist = abs(x - faceX)
+                if dist < bestVertDist {
+                    bestVertDist = dist
+                    bestVertX = x >= midX ? (wMaxX + wallHugOffset) : (wMinX - wallHugOffset)
+                    bestVertSpan = (wMinY, wMaxY)
+                }
+            }
+        }
+
+        if let vx = bestVertX, let span = bestVertSpan {
+            x = vx
+            snappedX = true
+            let lo = max(span.0, y - 4.0)
+            let hi = min(span.1, y + 4.0)
+            guides.append(BlueprintSnapGuide(kind: .wallHug, from: CGPoint(x: vx, y: lo), to: CGPoint(x: vx, y: hi)))
+            badges.append("Along Wall")
+        }
+        if let hy = bestHorizY, let span = bestHorizSpan {
+            y = hy
+            snappedY = true
+            let lo = max(span.0, x - 4.0)
+            let hi = min(span.1, x + 4.0)
+            guides.append(BlueprintSnapGuide(kind: .wallHug, from: CGPoint(x: lo, y: hy), to: CGPoint(x: hi, y: hy)))
+            if !badges.contains("Along Wall") { badges.append("Along Wall") }
+        }
+
+        // 3. Sibling Fixture Alignment & Equal Spacing
+        var nearbyFixtures: [CGPoint] = []
+        for list in userStore.zoneFixtures.values {
+            for fx in list {
+                if let excl = excludingFixtureId, fx.id == excl { continue }
+                let pt = fx.midpoint
+                if hypot(Double(pt.x) - x, Double(pt.y) - y) <= 22.0 {
+                    nearbyFixtures.append(pt)
+                }
+            }
+        }
+
+        if !snappedX {
+            var bestDx = 0.50
+            var matchPt: CGPoint?
+            for pt in nearbyFixtures {
+                let d = abs(Double(pt.x) - x)
+                if d < bestDx {
+                    bestDx = d
+                    matchPt = pt
+                }
+            }
+            if let mp = matchPt {
+                x = Double(mp.x)
+                snappedX = true
+                guides.append(BlueprintSnapGuide(kind: .alignSibling, from: mp, to: CGPoint(x: x, y: y)))
+                if !badges.contains("Aligned") { badges.append("Aligned") }
+            }
+        }
+
+        if !snappedY {
+            var bestDy = 0.50
+            var matchPt: CGPoint?
+            for pt in nearbyFixtures {
+                let d = abs(Double(pt.y) - y)
+                if d < bestDy {
+                    bestDy = d
+                    matchPt = pt
+                }
+            }
+            if let mp = matchPt {
+                y = Double(mp.y)
+                snappedY = true
+                guides.append(BlueprintSnapGuide(kind: .alignSibling, from: mp, to: CGPoint(x: x, y: y)))
+                if !badges.contains("Aligned") { badges.append("Aligned") }
+            }
+        }
+
+        // Equal-spacing snap when already aligned along one axis with 2+ existing fixtures
+        if snappedX && !snappedY {
+            let colYs = nearbyFixtures.filter { abs(Double($0.x) - x) < 0.25 }.map { Double($0.y) }.sorted()
+            if colYs.count >= 2 {
+                var candidates: [Double] = []
+                for i in 0..<(colYs.count - 1) {
+                    let gap = colYs[i + 1] - colYs[i]
+                    guard gap >= 1.0 && gap <= 14.0 else { continue }
+                    candidates.append(colYs[i + 1] + gap)
+                    candidates.append(colYs[i] - gap)
+                    candidates.append((colYs[i] + colYs[i + 1]) / 2.0)
+                }
+                if let best = candidates.min(by: { abs($0 - y) < abs($1 - y) }), abs(best - y) <= 0.55 {
+                    y = best
+                    snappedY = true
+                    badges.append("Equal Spacing")
+                }
+            }
+        } else if snappedY && !snappedX {
+            let rowXs = nearbyFixtures.filter { abs(Double($0.y) - y) < 0.25 }.map { Double($0.x) }.sorted()
+            if rowXs.count >= 2 {
+                var candidates: [Double] = []
+                for i in 0..<(rowXs.count - 1) {
+                    let gap = rowXs[i + 1] - rowXs[i]
+                    guard gap >= 1.0 && gap <= 14.0 else { continue }
+                    candidates.append(rowXs[i + 1] + gap)
+                    candidates.append(rowXs[i] - gap)
+                    candidates.append((rowXs[i] + rowXs[i + 1]) / 2.0)
+                }
+                if let best = candidates.min(by: { abs($0 - x) < abs($1 - x) }), abs(best - x) <= 0.55 {
+                    x = best
+                    snappedX = true
+                    badges.append("Equal Spacing")
+                }
+            }
+        }
+
+        // 4. Clean 0.5-ft Architectural Grid Fallback for any free axis
+        if !snappedX { x = (x * 2.0).rounded() / 2.0 }
+        if !snappedY { y = (y * 2.0).rounded() / 2.0 }
+
+        // Refresh sibling guide endpoints so hairlines terminate exactly at final snapped point
+        let finalPt = CGPoint(x: x, y: y)
+        let finalizedGuides = guides.map { g -> BlueprintSnapGuide in
+            if g.kind == .alignSibling {
+                return BlueprintSnapGuide(kind: g.kind, from: g.from, to: finalPt)
+            }
+            return g
+        }
+
+        let badge = badges.isEmpty ? "0.5' Grid" : badges.joined(separator: " · ")
+        return BlueprintSnapResult(point: finalPt, guides: finalizedGuides, badge: badge)
     }
 
-    func moveFixture(zoneHref: String, fixtureId: UUID, to point: CGPoint) {
+    /// Magnetic wall-face snapping for switches, keypads & hidden dimmer banks.
+    /// Snaps flush onto the interior wall face the cursor is on, and aligns Back-to-Back with opposite-wall controls!
+    func snapWallControlPoint(
+        _ rawPt: CGPoint,
+        excludingDeviceHrefs: Set<String> = [],
+        isSensor: Bool = false,
+        bypassSnap: Bool = false
+    ) -> BlueprintSnapResult {
+        if isSensor {
+            return snapFixturePoint(rawPt, bypassSnap: bypassSnap)
+        }
+        if bypassSnap {
+            return BlueprintSnapResult(point: rawPt, guides: [], badge: "Freehand")
+        }
+
+        let rx = Double(rawPt.x)
+        let ry = Double(rawPt.y)
+
+        var bestDist = 1.85
+        var foundWall = false
+        var bestPt = rawPt
+        var bestGuide: BlueprintSnapGuide?
+        var isBackToBack = false
+
+        for wall in apartment.walls {
+            let wMinX = min(wall.x1, wall.x2)
+            let wMaxX = max(wall.x1, wall.x2)
+            let wMinY = min(wall.y1, wall.y2)
+            let wMaxY = max(wall.y1, wall.y2)
+
+            if wall.isHorizontal {
+                let cx = max(wMinX, min(wMaxX, rx))
+                let midY = (wMinY + wMaxY) / 2.0
+                let faceY = ry >= midY ? wMaxY : wMinY
+                let dist = hypot(rx - cx, ry - faceY)
+                if dist < bestDist {
+                    bestDist = dist
+                    foundWall = true
+                    let snappedY = ry >= midY ? (wMaxY + 0.06) : (wMinY - 0.06)
+                    var snappedX = (cx * 4.0).rounded() / 4.0
+                    var matchedBack = false
+                    // Back-to-back alignment with a keypad/bank on the opposite face of this same wall!
+                    for (href, pin) in userStore.keypadPins where !excludingDeviceHrefs.contains(href) {
+                        if abs(pin.y - midY) <= 1.1 && abs(pin.x - cx) <= 0.9 {
+                            snappedX = pin.x
+                            matchedBack = true
+                            break
+                        }
+                    }
+                    bestPt = CGPoint(x: snappedX, y: snappedY)
+                    isBackToBack = matchedBack
+                    bestGuide = BlueprintSnapGuide(
+                        kind: .wallHug,
+                        from: CGPoint(x: max(wMinX, snappedX - 2.5), y: snappedY),
+                        to: CGPoint(x: min(wMaxX, snappedX + 2.5), y: snappedY)
+                    )
+                }
+            } else {
+                let cy = max(wMinY, min(wMaxY, ry))
+                let midX = (wMinX + wMaxX) / 2.0
+                let faceX = rx >= midX ? wMaxX : wMinX
+                let dist = hypot(rx - faceX, ry - cy)
+                if dist < bestDist {
+                    bestDist = dist
+                    foundWall = true
+                    let snappedX = rx >= midX ? (wMaxX + 0.06) : (wMinX - 0.06)
+                    var snappedY = (cy * 4.0).rounded() / 4.0
+                    var matchedBack = false
+                    for (href, pin) in userStore.keypadPins where !excludingDeviceHrefs.contains(href) {
+                        if abs(pin.x - midX) <= 1.1 && abs(pin.y - cy) <= 0.9 {
+                            snappedY = pin.y
+                            matchedBack = true
+                            break
+                        }
+                    }
+                    bestPt = CGPoint(x: snappedX, y: snappedY)
+                    isBackToBack = matchedBack
+                    bestGuide = BlueprintSnapGuide(
+                        kind: .wallHug,
+                        from: CGPoint(x: snappedX, y: max(wMinY, snappedY - 2.5)),
+                        to: CGPoint(x: snappedX, y: min(wMaxY, snappedY + 2.5))
+                    )
+                }
+            }
+        }
+
+        if foundWall {
+            let guides = bestGuide.map { [$0] } ?? []
+            return BlueprintSnapResult(point: bestPt, guides: guides, badge: isBackToBack ? "Back-to-Back" : "Wall Face")
+        }
+
+        let gx = (rx * 2.0).rounded() / 2.0
+        let gy = (ry * 2.0).rounded() / 2.0
+        return BlueprintSnapResult(point: CGPoint(x: gx, y: gy), guides: [], badge: "0.5' Grid")
+    }
+
+    /// Snaps a plan-coordinate point onto the nearest architectural wall if within `maxDistance` feet.
+    func snapPointToNearestWall(_ pt: CGPoint, maxDistance: Double = 1.15) -> (point: CGPoint, isHorizontalWall: Bool, snapped: Bool) {
+        let res = snapWallControlPoint(pt, isSensor: false, bypassSnap: false)
+        return (res.point, true, res.badge == "Wall Face" || res.badge == "Back-to-Back")
+    }
+
+    func moveFixture(zoneHref: String, fixtureId: UUID, to point: CGPoint, bypassSnap: Bool = false) {
         guard var list = userStore.zoneFixtures[zoneHref],
               let idx = list.firstIndex(where: { $0.id == fixtureId }) else { return }
+        let snappedPt = snapFixturePoint(point, excludingFixtureId: fixtureId, bypassSnap: bypassSnap).point
         if let x2 = list[idx].x2, let y2 = list[idx].y2 {
-            let dx = point.x - list[idx].midpoint.x
-            let dy = point.y - list[idx].midpoint.y
+            let dx = snappedPt.x - list[idx].midpoint.x
+            let dy = snappedPt.y - list[idx].midpoint.y
             list[idx].x += dx
             list[idx].y += dy
             list[idx].x2 = x2 + dx
             list[idx].y2 = y2 + dy
         } else {
-            list[idx].x = point.x
-            list[idx].y = point.y
+            list[idx].x = snappedPt.x
+            list[idx].y = snappedPt.y
         }
         userStore.zoneFixtures[zoneHref] = list
         saveUserStore()
@@ -2891,9 +3192,10 @@ final class AppState {
         saveUserStore()
     }
 
-    func moveKeypadPin(_ keypadHref: String, to point: CGPoint) {
+    func moveKeypadPin(_ keypadHref: String, to point: CGPoint, bypassSnap: Bool = false) {
         let isSensor = keypadByHref[keypadHref]?.isOccupancySensor ?? false
-        let finalPt = isSensor ? point : snapPointToNearestWall(point).point
+        let excl = keypadByHref[keypadHref].map { Set(wallboxSiblings(for: $0).map(\.href)) } ?? [keypadHref]
+        let finalPt = snapWallControlPoint(point, excludingDeviceHrefs: excl, isSensor: isSensor, bypassSnap: bypassSnap).point
         let pin = PlanPin(x: finalPt.x, y: finalPt.y)
         if let kp = keypadByHref[keypadHref] {
             for sib in wallboxSiblings(for: kp) {

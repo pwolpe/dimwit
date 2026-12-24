@@ -15,6 +15,8 @@ struct FloorPlanCanvasView: View {
     @State private var dragStartPan: CGSize?
     @State private var hoveredZoneHref: String?
     @State private var hoveredKeypadHref: String?
+    @State private var placementHoverSnap: BlueprintSnapResult?
+    @State private var activeDragSnap: BlueprintSnapResult?
     @State private var showGrid: Bool = true
     @State private var showLabels: Bool = true
 
@@ -72,14 +74,58 @@ struct FloorPlanCanvasView: View {
                         drawSelectionHardwiredWires(in: &ctx, t: transform)
                         drawConnectionBeams(in: &ctx, t: transform)
                     }
+                    if let snap = activeDragSnap ?? placementHoverSnap {
+                        let isPlacingLight: Bool = {
+                            if case .fixture = appState.placementTarget { return true }
+                            return false
+                        }()
+                        drawSnapGuides(
+                            snap,
+                            showGhost: activeDragSnap == nil && (appState.placementTarget != nil || appState.photoMapperSession != nil),
+                            isLightGhost: isPlacingLight,
+                            in: &ctx,
+                            t: transform
+                        )
+                    }
                 }
                 .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    let isPlacing = appState.placementTarget != nil
+                        || (appState.photoMapperSession?.currentItem?.selectedWallboxId != nil)
+                    guard isPlacing else {
+                        if placementHoverSnap != nil { placementHoverSnap = nil }
+                        return
+                    }
+                    switch phase {
+                    case .active(let loc):
+                        let rawPlan = transform.toPlan(loc)
+                        let bypass = NSEvent.modifierFlags.contains(.option)
+                        if let target = appState.placementTarget {
+                            switch target {
+                            case .fixture:
+                                placementHoverSnap = appState.snapFixturePoint(rawPlan, bypassSnap: bypass)
+                            case .keypad(let href):
+                                let isSensor = appState.keypadByHref[href]?.isOccupancySensor ?? false
+                                let excl = appState.keypadByHref[href].map { Set(appState.wallboxSiblings(for: $0).map(\.href)) } ?? [href]
+                                placementHoverSnap = appState.snapWallControlPoint(rawPlan, excludingDeviceHrefs: excl, isSensor: isSensor, bypassSnap: bypass)
+                            }
+                        } else if appState.photoMapperSession?.currentItem?.selectedWallboxId != nil {
+                            placementHoverSnap = appState.snapWallControlPoint(rawPlan, isSensor: false, bypassSnap: bypass)
+                        }
+                    case .ended:
+                        placementHoverSnap = nil
+                    }
+                }
                 .onTapGesture { location in
                     let planPt = transform.toPlan(location)
+                    let bypass = NSEvent.modifierFlags.contains(.option)
                     if let pm = appState.photoMapperSession, pm.currentItem?.selectedWallboxId != nil {
-                        appState.placeCurrentPhotoMapperItem(at: planPt)
+                        let snapped = appState.snapWallControlPoint(planPt, isSensor: false, bypassSnap: bypass).point
+                        appState.placeCurrentPhotoMapperItem(at: snapped)
+                        placementHoverSnap = nil
                     } else if let target = appState.placementTarget {
-                        appState.placePin(for: target, at: planPt)
+                        appState.placePin(for: target, at: planPt, bypassSnap: bypass)
+                        placementHoverSnap = nil
                     } else if appState.paintingSession != nil {
                         appState.paintingSession?.focusedZoneHref = nil
                     } else if let fpRoom = appState.floorPlanRoom(containingPlanPoint: planPt),
@@ -199,10 +245,19 @@ struct FloorPlanCanvasView: View {
                                     appState.toggleZone(primaryHref)
                                 }
                             },
-                            onDragEnd: { translation in
+                            onDragSnap: { rawTranslation, bypass in
+                                let rawScreen = CGPoint(x: screenPt.x + rawTranslation.width, y: screenPt.y + rawTranslation.height)
+                                let rawPlan = transform.toPlan(rawScreen)
+                                let snapped = appState.snapFixturePoint(rawPlan, excludingFixtureId: fx.id, bypassSnap: bypass)
+                                activeDragSnap = snapped
+                                let snappedScreen = transform.toScreen(snapped.point)
+                                return CGSize(width: snappedScreen.x - screenPt.x, height: snappedScreen.y - screenPt.y)
+                            },
+                            onDragEnd: { translation, bypass in
+                                activeDragSnap = nil
                                 let finalScreen = CGPoint(x: screenPt.x + translation.width, y: screenPt.y + translation.height)
                                 let newPlanPt = transform.toPlan(finalScreen)
-                                appState.moveFixture(zoneHref: zone.href, fixtureId: fx.id, to: newPlanPt)
+                                appState.moveFixture(zoneHref: zone.href, fixtureId: fx.id, to: newPlanPt, bypassSnap: bypass)
                             }
                         )
                         .opacity(!lightMatchesMapFilter ? 0.16 : (dimmedByRoomFocus ? 0.28 : 1.0))
@@ -288,10 +343,20 @@ struct FloorPlanCanvasView: View {
                                 appState.selectedButtonHref = nil
                             }
                         },
-                        onDragEnd: { translation in
+                        onDragSnap: { rawTranslation, bypass in
+                            let rawScreen = CGPoint(x: screenPt.x + rawTranslation.width, y: screenPt.y + rawTranslation.height)
+                            let rawPlan = transform.toPlan(rawScreen)
+                            let excl = Set(gangDevs.map(\.href))
+                            let snapped = appState.snapWallControlPoint(rawPlan, excludingDeviceHrefs: excl, isSensor: keypad.isOccupancySensor, bypassSnap: bypass)
+                            activeDragSnap = snapped
+                            let snappedScreen = transform.toScreen(snapped.point)
+                            return CGSize(width: snappedScreen.x - screenPt.x, height: snappedScreen.y - screenPt.y)
+                        },
+                        onDragEnd: { translation, bypass in
+                            activeDragSnap = nil
                             let finalScreen = CGPoint(x: screenPt.x + translation.width, y: screenPt.y + translation.height)
                             let newPlanPt = transform.toPlan(finalScreen)
-                            appState.moveKeypadPin(keypad.href, to: newPlanPt)
+                            appState.moveKeypadPin(keypad.href, to: newPlanPt, bypassSnap: bypass)
                         }
                     )
                     .opacity(!wallboxMatchesFilter ? 0.14 : (dimmedWbByRoomFocus ? 0.28 : 1.0))
@@ -525,8 +590,12 @@ struct FloorPlanCanvasView: View {
                                 .foregroundStyle(.amberAccent)
                             Text("Click on the floor plan to place **\(placementLabel(for: target))**")
                                 .font(.callout)
+                            Text("· Hold ⌥ to free-place")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             Button("Cancel") {
                                 appState.placementTarget = nil
+                                placementHoverSnap = nil
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -782,7 +851,7 @@ struct FloorPlanCanvasView: View {
                         animateToRoom(nil, viewport: geo.size)
                     }
                 case .zone(let zHref):
-                    if let focused = appState.focusedRoomId,
+                    if appState.focusedRoomId != nil,
                        !appState.isZoneInFocusedRoom(zHref) {
                         appState.focusedRoomId = nil
                         animateToRoom(nil, viewport: geo.size)
@@ -1509,6 +1578,64 @@ struct FloorPlanCanvasView: View {
             }
         }
     }
+
+    /// Draws Figma/Keynote-style Magnetic Blueprint Snap Guides and placement ghost preview.
+    private func drawSnapGuides(
+        _ snap: BlueprintSnapResult,
+        showGhost: Bool,
+        isLightGhost: Bool,
+        in ctx: inout GraphicsContext,
+        t: PlanTransform
+    ) {
+        let pt = t.toScreen(snap.point)
+
+        for guide in snap.guides {
+            let p1 = t.toScreen(guide.from)
+            let p2 = t.toScreen(guide.to)
+            var path = Path()
+            path.move(to: p1)
+            path.addLine(to: p2)
+
+            switch guide.kind {
+            case .roomCenter:
+                ctx.stroke(path, with: .color(Color.cyan.opacity(0.55)), style: StrokeStyle(lineWidth: 1.1, dash: [5, 4]))
+            case .wallHug:
+                ctx.stroke(path, with: .color(Color.green.opacity(0.62)), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+            case .alignSibling:
+                ctx.stroke(path, with: .color(Color.amberAccent.opacity(0.85)), style: StrokeStyle(lineWidth: 1.15, dash: [3, 3]))
+                var diamond = Path()
+                diamond.move(to: CGPoint(x: p1.x, y: p1.y - 4))
+                diamond.addLine(to: CGPoint(x: p1.x + 4, y: p1.y))
+                diamond.addLine(to: CGPoint(x: p1.x, y: p1.y + 4))
+                diamond.addLine(to: CGPoint(x: p1.x - 4, y: p1.y))
+                diamond.closeSubpath()
+                ctx.fill(diamond, with: .color(Color.amberAccent))
+            }
+        }
+
+        let ghostAccent: Color = isLightGhost ? .amberAccent : .cyan
+        if showGhost {
+            let ringRect = CGRect(x: pt.x - 10, y: pt.y - 10, width: 20, height: 20)
+            ctx.fill(Path(ellipseIn: ringRect), with: .color(ghostAccent.opacity(0.22)))
+            ctx.stroke(Path(ellipseIn: ringRect), with: .color(ghostAccent.opacity(0.95)), lineWidth: 1.6)
+            let coreRect = CGRect(x: pt.x - 3.5, y: pt.y - 3.5, width: 7, height: 7)
+            ctx.fill(Path(ellipseIn: coreRect), with: .color(ghostAccent))
+        }
+
+        if let badge = snap.badge, !badge.isEmpty {
+            let labelY = pt.y - 22
+            let text = ctx.resolve(
+                Text(badge)
+                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.white)
+            )
+            let estW = CGFloat(badge.count) * 5.6 + 14
+            let pill = CGRect(x: pt.x - estW / 2, y: labelY - 9, width: estW, height: 18)
+            ctx.fill(Path(roundedRect: pill, cornerRadius: 9), with: .color(Color.black.opacity(0.86)))
+            ctx.stroke(Path(roundedRect: pill, cornerRadius: 9), with: .color(ghostAccent.opacity(0.7)), lineWidth: 0.9)
+            ctx.draw(text, at: CGPoint(x: pt.x, y: labelY), anchor: .center)
+        }
+    }
 }
 
 // MARK: - Plan Coordinate Transform
@@ -1572,7 +1699,8 @@ private struct FixturePinView: View {
     var showAlwaysLabel: Bool = false
     let onSelect: () -> Void
     let onDoubleTap: () -> Void
-    let onDragEnd: (CGSize) -> Void
+    let onDragSnap: (CGSize, Bool) -> CGSize
+    let onDragEnd: (CGSize, Bool) -> Void
 
     @State private var dragOffset: CGSize = .zero
 
@@ -1676,13 +1804,15 @@ private struct FixturePinView: View {
             DragGesture(minimumDistance: 4)
                 .onChanged { val in
                     guard isDraggable else { return }
-                    dragOffset = val.translation
+                    let bypass = NSEvent.modifierFlags.contains(.option)
+                    dragOffset = onDragSnap(val.translation, bypass)
                 }
                 .onEnded { val in
                     guard isDraggable else { return }
+                    let bypass = NSEvent.modifierFlags.contains(.option)
                     let tr = val.translation
                     dragOffset = .zero
-                    onDragEnd(tr)
+                    onDragEnd(tr, bypass)
                 },
             including: isDraggable ? .all : .subviews
         )
@@ -2009,7 +2139,8 @@ private struct KeypadPinView: View {
     let isHovered: Bool
     let isDraggable: Bool
     let onSelect: () -> Void
-    let onDragEnd: (CGSize) -> Void
+    let onDragSnap: (CGSize, Bool) -> CGSize
+    let onDragEnd: (CGSize, Bool) -> Void
 
     @State private var dragOffset: CGSize = .zero
 
@@ -2185,13 +2316,15 @@ private struct KeypadPinView: View {
             DragGesture(minimumDistance: 4)
                 .onChanged { val in
                     guard isDraggable else { return }
-                    dragOffset = val.translation
+                    let bypass = NSEvent.modifierFlags.contains(.option)
+                    dragOffset = onDragSnap(val.translation, bypass)
                 }
                 .onEnded { val in
                     guard isDraggable else { return }
+                    let bypass = NSEvent.modifierFlags.contains(.option)
                     let tr = val.translation
                     dragOffset = .zero
-                    onDragEnd(tr)
+                    onDragEnd(tr, bypass)
                 },
             including: isDraggable ? .all : .subviews
         )

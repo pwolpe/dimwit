@@ -172,6 +172,16 @@ enum FixtureVisualKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case fan = "Fan"
     case outlet = "Switched Load"
 
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ""
+        if let exact = FixtureVisualKind(rawValue: raw) {
+            self = exact
+        } else {
+            self = FixtureVisualKind.infer(from: raw, isSwitched: false)
+        }
+    }
+
     var id: String { rawValue }
 
     var symbol: String {
