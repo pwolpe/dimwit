@@ -27,7 +27,7 @@ struct MainView: View {
             Divider()
 
             InspectorView()
-                .frame(width: 356)
+                .frame(width: 404)
                 .clipped()
         }
         .toolbar {

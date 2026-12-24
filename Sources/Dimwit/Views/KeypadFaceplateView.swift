@@ -151,7 +151,7 @@ struct KeypadFaceplateView: View {
     @Environment(AppState.self) private var appState
     let keypad: LutronKeypadDevice
     var embeddedInMultiGang: Bool = false
-    var ptPerInch: CGFloat = 46.0
+    var ptPerInch: CGFloat = 53.0
     var sharedFinishOverride: FaceplateFinish? = nil
     @State private var lastTapButtonHref: String?
     @State private var lastTapAt: Date = .distantPast
@@ -869,12 +869,12 @@ struct MultiGangWallplateView: View {
         return .white
     }
 
-    /// Auto-scales exact Lutron Claro multi-gang physical inches to fit cleanly in the Inspector width (~302 pt).
+    /// Auto-scales exact Lutron Claro multi-gang physical inches to fit cleanly in the Inspector width (~352 pt).
     private var ptPerInch: CGFloat {
         let n = max(1, devices.count)
         let totalInches = 1.63 + 1.31 * CGFloat(n) + 0.50 * CGFloat(max(0, n - 1))
-        let maxW: CGFloat = 304
-        return min(44.0, maxW / totalInches)
+        let maxW: CGFloat = 352
+        return min(50.0, maxW / totalInches)
     }
 
     private var plateHeight: CGFloat { 4.69 * ptPerInch }

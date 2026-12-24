@@ -146,11 +146,11 @@ private struct MediaPopoverButton: View {
             showPopover.toggle()
         } label: {
             Label("Photo", systemImage: hasContent ? "photo.fill" : "camera")
-                .font(.caption)
+                .font(.caption.weight(.medium))
                 .foregroundStyle(hasContent ? Color.cyan : Color.primary)
         }
         .buttonStyle(.bordered)
-        .controlSize(.small)
+        .controlSize(.regular)
         .help(hasContent ? "View or edit photo & location note" : "Add photo or location note")
         .popover(isPresented: $showPopover, arrowEdge: .bottom) {
             EntityMediaCard(entityKey: entityKey, entityTitle: entityTitle)
@@ -873,14 +873,14 @@ private struct KeypadInspectorView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 11) {
-                // 1. Compact Header
-                HStack(alignment: .top, spacing: 6) {
-                    VStack(alignment: .leading, spacing: 4) {
+                // 1. Clean Single-Row Header: Name on left, Room picker on right!
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
                         if let stHref = keypad.controlStationHref {
                             InlineEditableField(
                                 value: keypad.stationName,
                                 placeholder: "Keypad Name",
-                                badge: "RA3",
+                                badge: nil,
                                 font: .title3.bold(),
                                 onCommit: { newName in
                                     Task { await appState.renameControlStation(stHref, to: newName) }
@@ -909,52 +909,47 @@ private struct KeypadInspectorView: View {
                                     }
                                 )
                             }
-                        }
-
-                        HStack(spacing: 6) {
-                            Picker("Room", selection: Binding(
-                                get: { appState.roomId(for: keypad) },
-                                set: { appState.moveKeypad(keypad.href, toRoom: $0) }
-                            )) {
-                                ForEach(appState.allRooms) { r in
-                                    Text(r.name).tag(r.id)
-                                }
+                        } else if siblings.count > 1 {
+                            Button {
+                                showNicknameField = true
+                            } label: {
+                                Text("+ Nickname this slot")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
                             }
-                            .labelsHidden()
-                            .controlSize(.small)
-                            .frame(maxWidth: 148)
-
-                            // Only offer a per-switch nickname on multi-gang wallboxes
-                            if siblings.count > 1 && existingNick.isEmpty && !showNicknameField {
-                                Button {
-                                    showNicknameField = true
-                                } label: {
-                                    Text("+ Nickname")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .help("Name this specific switch inside the multi-gang wallbox")
-                            }
+                            .buttonStyle(.plain)
                         }
                     }
 
-                    // Compact labeled quick-actions row (crystal clear without guessing icons!)
+                    Spacer(minLength: 6)
+
+                    Picker("Room", selection: Binding(
+                        get: { appState.roomId(for: keypad) },
+                        set: { appState.moveKeypad(keypad.href, toRoom: $0) }
+                    )) {
+                        ForEach(appState.allRooms) { r in
+                            Text(r.name).tag(r.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(maxWidth: 145)
                 }
 
-                HStack(spacing: 6) {
+                // Generous, zero-truncation action buttons
+                HStack(spacing: 7) {
                     if appState.canIdentifyDevice(keypad) {
                         let isFlashing = appState.isLocatingDevice(keypad.href)
                         Button {
                             appState.toggleLocateDevice(keypad)
                         } label: {
-                            Label(isFlashing ? "Stop LED" : "Flash LED", systemImage: isFlashing ? "stop.circle.fill" : "dot.radiowaves.left.and.right")
-                                .font(.caption)
+                            Label(isFlashing ? "Stop" : "Locate", systemImage: isFlashing ? "stop.circle.fill" : "dot.radiowaves.left.and.right")
+                                .font(.caption.weight(.medium))
                                 .foregroundStyle(isFlashing ? Color.cyan : Color.primary)
                         }
                         .buttonStyle(.bordered)
                         .tint(isFlashing ? .cyan : .secondary)
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .help(isFlashing ? "Stop flashing wall LEDs" : "Flash this physical switch or keypad’s wall LEDs to locate it")
                     }
 
@@ -984,24 +979,24 @@ private struct KeypadInspectorView: View {
                                 Label("Remove from Plan", systemImage: "mappin.slash")
                             }
                         } label: {
-                            Label("Move Pin", systemImage: "mappin.and.ellipse")
-                                .font(.caption)
+                            Label("Move", systemImage: "mappin.and.ellipse")
+                                .font(.caption.weight(.medium))
                         } primaryAction: {
                             appState.viewMode = .floorPlan
                             appState.placementTarget = .keypad(keypad.href)
                         }
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .help("Click to move this pin on the floor plan, or open menu to unlock dragging / remove")
                     } else {
                         Button {
                             appState.viewMode = .floorPlan
                             appState.placementTarget = .keypad(keypad.href)
                         } label: {
-                            Label("Place on Plan", systemImage: "mappin.and.ellipse")
-                                .font(.caption)
+                            Label("Place", systemImage: "mappin.and.ellipse")
+                                .font(.caption.weight(.medium))
                         }
                         .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .help("Click the floor plan to place this switch or keypad")
                     }
 
@@ -1015,9 +1010,9 @@ private struct KeypadInspectorView: View {
                             }
                         } label: {
                             Label("Gang", systemImage: "rectangle.split.2x1")
-                                .font(.caption)
+                                .font(.caption.weight(.medium))
                         }
-                        .controlSize(.small)
+                        .controlSize(.regular)
                         .help("Group with another switch or keypad in the same physical wallbox")
                     }
 
@@ -1553,10 +1548,10 @@ private struct OccupancySensorEditorView: View {
                     }
                 }
             } label: {
-                Label("Light", systemImage: "plus")
-                    .font(.caption2.weight(.medium))
+                Label("Add", systemImage: "plus")
+                    .font(.caption.weight(.medium))
             }
-            .controlSize(.mini)
+            .controlSize(.small)
             .disabled(availableZones.isEmpty)
         }
     }
@@ -1750,95 +1745,99 @@ private struct SelectedButtonDirectEditor: View {
 
         VStack(alignment: .leading, spacing: 11) {
             if showFaceplate {
-                // Single unified hero card: clickable Lutron faceplate on left, active button controls on right!
+                // Spacious, luxury hero card: full-width header + larger true-to-scale plate + generous controls!
                 let faceplate = KeypadFaceplateView(keypad: keypad)
-                HStack(alignment: .top, spacing: 11) {
-                    faceplate
-
-                    VStack(alignment: .leading, spacing: 9) {
-                        // Top bar: Hardware model + White/Black finish switcher
-                        HStack(spacing: 4) {
-                            Text(faceplate.hardwareFriendlyName)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 2)
+                let finish = appState.finish(for: keypad.href)
+                VStack(alignment: .leading, spacing: 10) {
+                    // Full-width top bar: hardware model name + wallplate finish swatches (never clips!)
+                    HStack(spacing: 6) {
+                        Text(faceplate.hardwareFriendlyName)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        HStack(spacing: 5) {
                             ForEach(FaceplateFinish.allCases) { f in
                                 Button {
                                     appState.setFinish(f, for: keypad.href)
                                 } label: {
                                     Circle()
                                         .fill(f.swatchColor)
-                                        .frame(width: 11, height: 11)
+                                        .frame(width: 13, height: 13)
                                         .overlay(
                                             Circle().stroke(
                                                 finish == f ? Color.cyan : Color.white.opacity(0.28),
-                                                lineWidth: finish == f ? 1.8 : 0.8
+                                                lineWidth: finish == f ? 2.0 : 0.8
                                             )
                                         )
                                 }
                                 .buttonStyle(.plain)
-                                .help("\(f.rawValue) finish")
+                                .help("\(f.rawValue) wallplate finish")
                             }
                         }
+                    }
 
-                        Divider()
+                    Divider()
 
-                        // Selected button identity -> click to open Lutron Engraving & Character Picker!
-                        let engStyle = appState.engravingStyle(for: button.href, keypad: keypad)
-                        let trimmedEng = button.engraving.trimmingCharacters(in: .whitespacesAndNewlines)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("BUTTON #\(button.buttonNumber)")
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                .foregroundStyle(.cyan)
+                    HStack(alignment: .top, spacing: 14) {
+                        faceplate
 
-                            Button {
-                                showEngravingEditor = true
-                            } label: {
-                                HStack(spacing: 5) {
-                                    if let icon = engStyle.icon {
-                                        Image(systemName: icon.symbol)
+                        VStack(alignment: .leading, spacing: 11) {
+                            // Selected button identity -> click to open Lutron Engraving & Character Picker!
+                            let engStyle = appState.engravingStyle(for: button.href, keypad: keypad)
+                            let trimmedEng = button.engraving.trimmingCharacters(in: .whitespacesAndNewlines)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("BUTTON #\(button.buttonNumber)")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.cyan)
+
+                                Button {
+                                    showEngravingEditor = true
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if let icon = engStyle.icon {
+                                            Image(systemName: icon.symbol)
+                                                .font(.callout)
+                                                .foregroundStyle(.cyan)
+                                        }
+                                        if trimmedEng.isEmpty {
+                                            Text(engStyle.icon != nil ? engStyle.icon!.rawValue : "(Blank)")
+                                                .font(.title3.weight(.semibold).italic())
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        } else {
+                                            Text(trimmedEng.replacingOccurrences(of: "\n", with: " / "))
+                                                .font(.title3.bold())
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(2)
+                                        }
+                                        Image(systemName: "pencil")
                                             .font(.caption)
-                                            .foregroundStyle(.cyan)
-                                    }
-                                    if trimmedEng.isEmpty {
-                                        Text(engStyle.icon != nil ? engStyle.icon!.rawValue : "(Blank)")
-                                            .font(.headline.italic())
                                             .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    } else {
-                                        Text(trimmedEng.replacingOccurrences(of: "\n", with: " / "))
-                                            .font(.headline)
-                                            .foregroundStyle(.primary)
-                                            .lineLimit(2)
                                     }
-                                    Image(systemName: "pencil")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Edit Lutron engraving, alignment, icon, or leave blank")
+                                .popover(isPresented: $showEngravingEditor, arrowEdge: .leading) {
+                                    EngravingEditorView(keypad: keypad, button: button) {
+                                        showEngravingEditor = false
+                                    }
                                 }
                             }
-                            .buttonStyle(.plain)
-                            .help("Edit Lutron engraving, alignment, icon, or leave blank")
-                            .popover(isPresented: $showEngravingEditor, arrowEdge: .leading) {
-                                EngravingEditorView(keypad: keypad, button: button) {
-                                    showEngravingEditor = false
-                                }
-                            }
-                        }
 
-                        // Press Live + Locate Lights controls
-                        HStack(spacing: 5) {
+                            // Big, clear primary Press button
                             Button {
                                 appState.pressButtonLive(button.href)
                             } label: {
-                                Label("Press", systemImage: "play.fill")
-                                    .font(.caption.weight(.medium))
+                                Label("Press Button", systemImage: "play.fill")
+                                    .font(.callout.weight(.medium))
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color.white.opacity(0.16))
+                            .controlSize(.regular)
                             .help("Press this button live on your RA3 system")
 
+                            // Clear labeled Locate Lights control
                             if !draftTargets.isEmpty {
                                 Menu {
                                     Button {
@@ -1852,8 +1851,9 @@ private struct SelectedButtonDirectEditor: View {
                                         Label("Pulse All \(draftTargets.count) Lights", systemImage: "rays")
                                     }
                                 } label: {
-                                    Image(systemName: "rays")
-                                        .font(.caption)
+                                    Label("Locate Lights", systemImage: "rays")
+                                        .font(.caption.weight(.medium))
+                                        .frame(maxWidth: .infinity)
                                 } primaryAction: {
                                     if draftTargets.count == 1, let only = draftTargets.first {
                                         appState.toggleLocateZone(only.zoneHref)
@@ -1861,38 +1861,38 @@ private struct SelectedButtonDirectEditor: View {
                                         appState.startStepThroughButton(button: button, slot: activeSlot)
                                     }
                                 }
+                                .controlSize(.regular)
+                                .help("Pulse lights controlled by this button & restore automatically")
+                            }
+
+                            // Toggle Primary / Secondary slot picker (when applicable)
+                            if button.isToggle && button.secondaryPresetHref != nil {
+                                Picker("Slot", selection: Binding(
+                                    get: { appState.selectedSlot },
+                                    set: { appState.selectedSlot = $0 }
+                                )) {
+                                    Text("On").tag(PresetSlot.primary)
+                                    Text("Off").tag(PresetSlot.secondary)
+                                }
+                                .pickerStyle(.segmented)
                                 .controlSize(.small)
-                                .help("Locate which lights this button controls (pulses & restores automatically)")
                             }
+
+                            // Link Button control
+                            compactLinkControl(linkedPeers: linkedPeers)
+
+                            Spacer(minLength: 0)
+
+                            Text("Hover to preview · Double-click to press")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
                         }
-
-                        // Toggle Primary / Secondary slot picker (when applicable)
-                        if button.isToggle && button.secondaryPresetHref != nil {
-                            Picker("Slot", selection: Binding(
-                                get: { appState.selectedSlot },
-                                set: { appState.selectedSlot = $0 }
-                            )) {
-                                Text("On").tag(PresetSlot.primary)
-                                Text("Off").tag(PresetSlot.secondary)
-                            }
-                            .pickerStyle(.segmented)
-                            .controlSize(.mini)
-                        }
-
-                        // Compact Link Button trigger right beside the faceplate
-                        compactLinkControl(linkedPeers: linkedPeers)
-
-                        Spacer(minLength: 0)
-
-                        Text("Click plate to switch · Double-click to press")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, minHeight: 248, alignment: .top)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 215, alignment: .top)
                 }
-                .padding(10)
-                .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
-                .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                .padding(12)
+                .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
             } else {
                 // Clean compact button controls when embedded below a Multi-Gang Wallplate (or Phantom keypad)
                 VStack(alignment: .leading, spacing: 8) {
@@ -2304,7 +2304,7 @@ private struct SelectedButtonDirectEditor: View {
                 .font(.caption.weight(.medium))
                 .frame(maxWidth: .infinity)
             }
-            .controlSize(.small)
+            .controlSize(.regular)
         }
     }
 
@@ -2343,12 +2343,12 @@ private struct SelectedButtonDirectEditor: View {
 
             Toggle(isOn: $livePreviewWhileEditing) {
                 Label("Live", systemImage: livePreviewWhileEditing ? "bolt.fill" : "bolt.slash")
-                    .font(.caption2.weight(.medium))
+                    .font(.caption.weight(.medium))
             }
             .toggleStyle(.button)
             .buttonStyle(.bordered)
             .tint(livePreviewWhileEditing ? .green : .secondary)
-            .controlSize(.mini)
+            .controlSize(.small)
             .help("Dim lights live in the room as you adjust sliders below")
 
             if !draftTargets.isEmpty {
@@ -2371,9 +2371,9 @@ private struct SelectedButtonDirectEditor: View {
                     }
                 } label: {
                     Label("Scale", systemImage: "slider.horizontal.below.rectangle")
-                        .font(.caption2.weight(.medium))
+                        .font(.caption.weight(.medium))
                 }
-                .controlSize(.mini)
+                .controlSize(.small)
                 .help("Scale this scene or auto-generate a trim-safe dimming ladder across the keypad")
             }
 
@@ -2381,11 +2381,11 @@ private struct SelectedButtonDirectEditor: View {
                 appState.startPainting(button: button, slot: activeSlot)
             } label: {
                 Label("Paint", systemImage: "paintbrush.pointed.fill")
-                    .font(.caption2.weight(.medium))
+                    .font(.caption.weight(.medium))
             }
             .buttonStyle(.bordered)
             .tint(.amberAccent)
-            .controlSize(.mini)
+            .controlSize(.small)
             .help("Click lights directly on the floor plan to add or adjust them")
 
             Menu {
@@ -2411,10 +2411,10 @@ private struct SelectedButtonDirectEditor: View {
                     }
                 }
             } label: {
-                Label("Light", systemImage: "plus")
-                    .font(.caption2.weight(.medium))
+                Label("Add", systemImage: "plus")
+                    .font(.caption.weight(.medium))
             }
-            .controlSize(.mini)
+            .controlSize(.small)
             .disabled(availableZones.isEmpty)
         }
     }
