@@ -870,7 +870,7 @@ private struct KeypadInspectorView: View {
     }
 
     var body: some View {
-        let isPlaced = appState.userStore.keypadPins[keypad.href] != nil
+        let isPlaced = appState.gangPin(for: keypad) != nil
         let existingNick = appState.userStore.customDeviceNames[keypad.href] ?? ""
         let siblings = appState.wallboxSiblings(for: keypad)
 
@@ -1008,29 +1008,87 @@ private struct KeypadInspectorView: View {
                         .help("Click the floor plan to place this switch or keypad")
                     }
 
+                    let gangCandidates = appState.gangCandidates(for: keypad)
+                    if siblings.count == 1 && !gangCandidates.isEmpty {
+                        Menu {
+                            ForEach(gangCandidates) { other in
+                                Button("\(appState.displayName(for: other))") {
+                                    appState.groupIntoWallbox(deviceHref: keypad.href, partnerHref: other.href)
+                                }
+                            }
+                        } label: {
+                            Label("Gang", systemImage: "rectangle.split.2x1")
+                                .font(.caption)
+                        }
+                        .controlSize(.small)
+                        .help("Group with another switch or keypad in the same physical wallbox")
+                    }
+
                     Spacer(minLength: 0)
                 }
 
-                // 2. Multi-Gang Wallbox Strip (if this control shares a wallbox)
+                // 2. Multi-Gang Wallbox Strip (when this control shares a wallbox — automatic RA3 or custom!)
                 if siblings.count > 1 {
-                    HStack(spacing: 4) {
-                        ForEach(siblings) { sib in
-                            let isMe = sib.href == keypad.href
-                            Button {
-                                appState.selection = .keypad(sib.href)
-                                appState.selectedButtonHref = sib.programmedButtons.first?.href
-                            } label: {
-                                Text(sib.name)
-                                    .font(.caption2.weight(isMe ? .bold : .medium))
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 4)
-                                    .background(isMe ? Color.cyan.opacity(0.28) : Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(isMe ? Color.cyan : Color.white.opacity(0.08), lineWidth: 1))
+                    let moreCandidates = appState.gangCandidates(for: keypad)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text("\(siblings.count)-GANG WALLBOX")
+                                .font(.system(size: 9, weight: .bold, design: .rounded))
+                                .foregroundStyle(.cyan)
+                            Spacer()
+                            if !moreCandidates.isEmpty {
+                                Menu {
+                                    ForEach(moreCandidates) { other in
+                                        Button("Add \(appState.displayName(for: other))") {
+                                            appState.groupIntoWallbox(deviceHref: keypad.href, partnerHref: other.href)
+                                        }
+                                    }
+                                } label: {
+                                    Label("Add", systemImage: "plus")
+                                        .font(.caption2)
+                                }
+                                .menuStyle(.borderlessButton)
+                                .fixedSize()
                             }
-                            .buttonStyle(.plain)
+                            Button("Ungroup") {
+                                appState.ungroupFromWallbox(deviceHref: keypad.href)
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .help("Split this device out of the multi-gang wallbox")
+                        }
+
+                        HStack(spacing: 4) {
+                            ForEach(siblings) { sib in
+                                let isMe = sib.href == keypad.href
+                                let isKpSlot = sib.isPrimaryKeypad && !sib.isOccupancySensor
+                                let slotColor: Color = isKpSlot ? .cyan : .green
+                                Button {
+                                    appState.selection = .keypad(sib.href)
+                                    appState.selectedButtonHref = sib.programmedButtons.first?.href
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Circle()
+                                            .fill(slotColor)
+                                            .frame(width: 6, height: 6)
+                                        Text(appState.displayName(for: sib))
+                                            .font(.caption2.weight(isMe ? .bold : .medium))
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 5)
+                                    .background(isMe ? slotColor.opacity(0.24) : Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(isMe ? slotColor : Color.white.opacity(0.08), lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
+                    .padding(8)
+                    .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.cyan.opacity(0.22), lineWidth: 1))
                 }
 
                 // 3. Local Load (for Maestro Wall Dimmers & Hybrid Keypads)

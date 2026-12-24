@@ -10,6 +10,40 @@ enum WorkspaceViewMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum ControlTypeFilter: String, CaseIterable, Identifiable {
+    case keypads = "Keypads"
+    case dimmers = "Dimmers"
+    case sensors = "Sensors"
+    case all = "All"
+    case seeTouch = "seeTouch"
+    case sunnata = "Sunnata"
+    case pico = "Pico"
+
+    var id: String { rawValue }
+
+    func matches(_ kp: LutronKeypadDevice) -> Bool {
+        let lower = kp.deviceType.lowercased()
+        switch self {
+        case .keypads:  return kp.isPrimaryKeypad && !kp.isOccupancySensor
+        case .dimmers:  return kp.isWallDimmer && !kp.isPrimaryKeypad
+        case .sensors:  return kp.isOccupancySensor
+        case .all:      return true
+        case .seeTouch: return lower.contains("seetouch")
+        case .sunnata:  return lower.contains("sunnata")
+        case .pico:     return lower.contains("pico")
+        }
+    }
+}
+
+enum FloorPlanPinFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case keypads = "Keypads"
+    case dimmers = "Dimmers"
+    case lights = "Lights"
+
+    var id: String { rawValue }
+}
+
 struct PendingMirrorLink: Identifiable {
     let id = UUID()
     let keypadAHref: String
@@ -192,6 +226,8 @@ final class AppState {
     var auditWarningCount: Int = 0
     var showCircuitsOverlay: Bool = false
     var isEditingFloorPlanLayout: Bool = false // Locked by default so pins cannot be bumped accidentally
+    var controlFilter: ControlTypeFilter = .keypads
+    var floorPlanPinFilter: FloorPlanPinFilter = .all
     var showWallDimmersInSidebar: Bool = true
     var aiExplanationCache: [String: String] = [:]
     var aiExplainingKey: String?
@@ -371,30 +407,174 @@ final class AppState {
         occupancyStatus(for: device).lowercased() == "occupied"
     }
 
-    /// Wall controls grouped into physical multi-gang wallboxes.
+    /// Wall controls grouped into physical multi-gang wallboxes (RA3 stations + user custom gangs).
     var allWallboxes: [LutronWallbox] {
-        let grouped = Dictionary(grouping: allWallControls) { kp in
-            kp.controlStationHref ?? kp.href
+        var assigned = Set<String>()
+        var boxes: [LutronWallbox] = []
+        let ungrouped = Set(userStore.ungroupedDeviceHrefs)
+
+        // 1. User-defined custom multi-gang wallboxes
+        for custom in userStore.customWallboxGroups {
+            let devs = custom.deviceHrefs.compactMap { keypadByHref[$0] }.filter { !assigned.contains($0.href) }
+            guard !devs.isEmpty else { continue }
+            for d in devs { assigned.insert(d.href) }
+            let first = devs[0]
+            boxes.append(LutronWallbox(
+                id: "custom-gang::\(custom.id.uuidString)",
+                name: custom.name.isEmpty ? (first.stationName.isEmpty ? first.name : first.stationName) : custom.name,
+                areaHref: first.areaHref,
+                areaName: first.areaName,
+                devices: devs
+            ))
         }
-        return grouped.compactMap { boxId, devs in
-            guard let first = devs.first else { return nil }
+
+        // 2. Remaining devices grouped by RA3 controlStationHref (unless manually ungrouped)
+        let remaining = allWallControls.filter { !assigned.contains($0.href) }
+        let grouped = Dictionary(grouping: remaining) { kp -> String in
+            if ungrouped.contains(kp.href) { return kp.href }
+            return kp.controlStationHref ?? kp.href
+        }
+        for (boxId, devs) in grouped {
+            guard let first = devs.first else { continue }
             let sortedDevs = devs.sorted { $0.name < $1.name }
-            return LutronWallbox(
+            boxes.append(LutronWallbox(
                 id: boxId,
                 name: first.stationName.isEmpty ? first.name : first.stationName,
                 areaHref: first.areaHref,
                 areaName: first.areaName,
                 devices: sortedDevs
-            )
-        }.sorted { ($0.areaName, $0.name) < ($1.areaName, $1.name) }
+            ))
+        }
+
+        return boxes.sorted { ($0.areaName, $0.name) < ($1.areaName, $1.name) }
     }
 
-    /// Devices sharing the same physical wallbox as the given device.
+    /// Devices sharing the same physical multi-gang wallbox as the given device (ordered left-to-right).
     func wallboxSiblings(for keypad: LutronKeypadDevice) -> [LutronKeypadDevice] {
+        if let custom = userStore.customWallboxGroups.first(where: { $0.deviceHrefs.contains(keypad.href) }) {
+            let devs = custom.deviceHrefs.compactMap { keypadByHref[$0] }
+            return devs.isEmpty ? [keypad] : devs
+        }
+        if userStore.ungroupedDeviceHrefs.contains(keypad.href) {
+            return [keypad]
+        }
         guard let stHref = keypad.controlStationHref else { return [keypad] }
-        return allWallControls
-            .filter { $0.controlStationHref == stHref }
+        let ungrouped = Set(userStore.ungroupedDeviceHrefs)
+        let customAssigned = Set(userStore.customWallboxGroups.flatMap(\.deviceHrefs))
+        let sibs = allWallControls
+            .filter { $0.controlStationHref == stHref && !ungrouped.contains($0.href) && !customAssigned.contains($0.href) }
             .sorted { $0.name < $1.name }
+        return sibs.isEmpty ? [keypad] : sibs
+    }
+
+    /// Canonical lead device for a wallbox (prefers keypad if present, otherwise first slot).
+    func gangLeadDevice(for keypad: LutronKeypadDevice) -> LutronKeypadDevice {
+        let sibs = wallboxSiblings(for: keypad)
+        return sibs.first(where: { $0.isPrimaryKeypad }) ?? sibs.first ?? keypad
+    }
+
+    /// Display name for a multi-gang wallbox.
+    func gangDisplayName(for devices: [LutronKeypadDevice]) -> String {
+        guard let first = devices.first else { return "Wallbox" }
+        if let custom = userStore.customWallboxGroups.first(where: { $0.deviceHrefs.contains(first.href) }),
+           !custom.name.isEmpty {
+            return custom.name
+        }
+        if let kp = devices.first(where: { $0.isPrimaryKeypad }) {
+            return displayName(for: kp)
+        }
+        if !first.stationName.isEmpty { return first.stationName }
+        return "\(roomName(for: first)) \(devices.count)-Gang"
+    }
+
+    /// Shared floor plan pin for a device or any of its multi-gang siblings.
+    func gangPin(for keypad: LutronKeypadDevice) -> PlanPin? {
+        for dev in wallboxSiblings(for: keypad) {
+            if let p = userStore.keypadPins[dev.href] { return p }
+        }
+        return nil
+    }
+
+    /// Placed wallboxes deduplicated so a 3-gang box renders as ONE clean multi-gang plate on the Floor Plan!
+    struct PlacedWallboxPin: Identifiable {
+        let id: String
+        let devices: [LutronKeypadDevice]
+        let lead: LutronKeypadDevice
+        let pin: PlanPin
+    }
+
+    var placedWallboxPins: [PlacedWallboxPin] {
+        var seen = Set<String>()
+        var result: [PlacedWallboxPin] = []
+        for ctrl in allWallControls {
+            guard !seen.contains(ctrl.href) else { continue }
+            let sibs = wallboxSiblings(for: ctrl)
+            for s in sibs { seen.insert(s.href) }
+            guard let pin = sibs.compactMap({ userStore.keypadPins[$0.href] }).first else { continue }
+            let lead = sibs.first(where: { $0.isPrimaryKeypad }) ?? sibs[0]
+            result.append(PlacedWallboxPin(id: lead.href, devices: sibs, lead: lead, pin: pin))
+        }
+        return result
+    }
+
+    /// Manually group two devices (or merge their gangs) into one physical multi-gang wallbox!
+    func groupIntoWallbox(deviceHref: String, partnerHref: String) {
+        guard deviceHref != partnerHref,
+              let devA = keypadByHref[deviceHref],
+              let devB = keypadByHref[partnerHref] else { return }
+
+        let sibsA = wallboxSiblings(for: devA)
+        let sibsB = wallboxSiblings(for: devB)
+        var merged: [String] = []
+        for h in (sibsA.map(\.href) + sibsB.map(\.href)) where !merged.contains(h) {
+            merged.append(h)
+        }
+
+        // Remove any prior custom groups containing these devices
+        userStore.customWallboxGroups.removeAll { grp in
+            grp.deviceHrefs.contains { merged.contains($0) }
+        }
+        userStore.ungroupedDeviceHrefs.removeAll { merged.contains($0) }
+
+        let name = "\(roomName(for: devA)) \(merged.count)-Gang"
+        userStore.customWallboxGroups.append(CustomWallboxGroup(name: name, deviceHrefs: merged))
+
+        // Unify their floor plan pin if either was already placed!
+        if let existingPin = merged.compactMap({ userStore.keypadPins[$0] }).first {
+            for h in merged { userStore.keypadPins[h] = existingPin }
+        }
+
+        saveUserStore()
+        statusBanner = "Grouped \(merged.count) switches into \(name)"
+        clearStatusBannerSoon()
+    }
+
+    /// Split a device out of its multi-gang wallbox into a standalone switch.
+    func ungroupFromWallbox(deviceHref: String) {
+        if let idx = userStore.customWallboxGroups.firstIndex(where: { $0.deviceHrefs.contains(deviceHref) }) {
+            userStore.customWallboxGroups[idx].deviceHrefs.removeAll { $0 == deviceHref }
+            if userStore.customWallboxGroups[idx].deviceHrefs.count < 2 {
+                userStore.customWallboxGroups.remove(at: idx)
+            }
+        }
+        if !userStore.ungroupedDeviceHrefs.contains(deviceHref) {
+            userStore.ungroupedDeviceHrefs.append(deviceHref)
+        }
+        saveUserStore()
+        statusBanner = "Removed from multi-gang wallbox"
+        clearStatusBannerSoon()
+    }
+
+    /// Other controls in the same room eligible to be grouped into a multi-gang wallbox with `keypad`.
+    func gangCandidates(for keypad: LutronKeypadDevice) -> [LutronKeypadDevice] {
+        guard !keypad.isOccupancySensor else { return [] }
+        let currentRoom = roomId(for: keypad)
+        let existing = Set(wallboxSiblings(for: keypad).map(\.href))
+        return allWallControls.filter { other in
+            !other.isOccupancySensor
+            && !existing.contains(other.href)
+            && roomId(for: other) == currentRoom
+        }.sorted { displayName(for: $0) < displayName(for: $1) }
     }
 
     /// All placed fixtures for a zone (1..N physical lights on a shared circuit).
@@ -2530,7 +2710,14 @@ final class AppState {
         case .keypad(let href):
             let isSensor = keypadByHref[href]?.isOccupancySensor ?? false
             let finalPt = isSensor ? point : snapPointToNearestWall(point).point
-            userStore.keypadPins[href] = PlanPin(x: finalPt.x, y: finalPt.y)
+            let pin = PlanPin(x: finalPt.x, y: finalPt.y)
+            if let kp = keypadByHref[href] {
+                for sib in wallboxSiblings(for: kp) {
+                    userStore.keypadPins[sib.href] = pin
+                }
+            } else {
+                userStore.keypadPins[href] = pin
+            }
             placementTarget = nil
             selection = .keypad(href)
         }
@@ -2626,12 +2813,25 @@ final class AppState {
     func moveKeypadPin(_ keypadHref: String, to point: CGPoint) {
         let isSensor = keypadByHref[keypadHref]?.isOccupancySensor ?? false
         let finalPt = isSensor ? point : snapPointToNearestWall(point).point
-        userStore.keypadPins[keypadHref] = PlanPin(x: finalPt.x, y: finalPt.y)
+        let pin = PlanPin(x: finalPt.x, y: finalPt.y)
+        if let kp = keypadByHref[keypadHref] {
+            for sib in wallboxSiblings(for: kp) {
+                userStore.keypadPins[sib.href] = pin
+            }
+        } else {
+            userStore.keypadPins[keypadHref] = pin
+        }
         saveUserStore()
     }
 
     func removeKeypadPin(_ keypadHref: String) {
-        userStore.keypadPins.removeValue(forKey: keypadHref)
+        if let kp = keypadByHref[keypadHref] {
+            for sib in wallboxSiblings(for: kp) {
+                userStore.keypadPins.removeValue(forKey: sib.href)
+            }
+        } else {
+            userStore.keypadPins.removeValue(forKey: keypadHref)
+        }
         saveUserStore()
     }
 

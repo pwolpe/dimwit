@@ -157,6 +157,14 @@ struct FloorPlanCanvasView: View {
                             return appState.highlightedZones[zone.href]
                         }()
 
+                        let lightMatchesMapFilter = appState.floorPlanPinFilter == .all
+                            || appState.floorPlanPinFilter == .lights
+                            || isPainting
+                            || isPreviewingButton
+                            || isLightLinkCandidate
+                            || appState.selection == .zone(primaryHref)
+                            || isXRayHighlighted
+
                         FixturePinView(
                             zone: zone,
                             displayName: displayLabel,
@@ -193,6 +201,8 @@ struct FloorPlanCanvasView: View {
                                 appState.moveFixture(zoneHref: zone.href, fixtureId: fx.id, to: newPlanPt)
                             }
                         )
+                        .opacity(lightMatchesMapFilter ? 1.0 : 0.16)
+                        .allowsHitTesting(lightMatchesMapFilter)
                         .onHover { isOver in
                             if isOver {
                                 hoveredZoneHref = zone.href
@@ -204,62 +214,87 @@ struct FloorPlanCanvasView: View {
                     }
                 }
 
-                // 3. Placed Wall Control Pins (Keypads, Picos & Maestro Wall Dimmers!)
+                // 3. Placed Wall Control Pins — deduplicated by multi-gang wallbox!
                 let mirrorCandidates: Set<String> = {
                     guard let src = appState.mirrorPickSourceHref else { return [] }
                     return Set(appState.compatibleMirrorCandidates(for: src).map(\.href))
                 }()
                 let peerTags = appState.sharedScenePeerTags
 
-                ForEach(appState.allWallControls) { keypad in
-                    if let pin = appState.userStore.keypadPins[keypad.href] {
-                        let screenPt = transform.toScreen(pin.point)
-                        let behaviorColors = linkedBehaviorColors(for: keypad)
-                        let hasDrift = keypadHasDrift(keypad)
-                        let isMirrored = appState.mirrorGroup(for: keypad.href) != nil
-                        let isMirrorCandidate = mirrorCandidates.contains(keypad.href)
-                        let sharedTag = peerTags[keypad.href]
-                        let gangCount = appState.wallboxSiblings(for: keypad).count
-                        let isXRayHit = hoverSummary?.highlightedKeypads.contains(keypad.href) ?? false
-
-                        KeypadPinView(
-                            keypad: keypad,
-                            displayTitle: appState.displayName(for: keypad),
-                            gangCount: gangCount,
-                            isOccupiedSensor: keypad.isOccupancySensor && appState.isOccupied(keypad),
-                            isSelected: appState.selection == .keypad(keypad.href),
-                            isHighlighted: appState.highlightedKeypads.contains(keypad.href) || isXRayHit,
-                            isPulsing: appState.lastPressedKeypadHref == keypad.href || isMirrorCandidate || appState.isLocatingDevice(keypad.href),
-                            isMirrored: isMirrored,
-                            isMirrorCandidate: isMirrorCandidate,
-                            sharedPeerTag: sharedTag,
-                            hasDrift: hasDrift,
-                            behaviorColors: behaviorColors,
-                            isHovered: hoveredKeypadHref == keypad.href,
-                            isDraggable: isLayoutUnlocked,
-                            onSelect: {
-                                if let src = appState.mirrorPickSourceHref, isMirrorCandidate {
-                                    appState.requestMirrorLink(sourceHref: src, targetHref: keypad.href)
-                                } else {
-                                    appState.selection = .keypad(keypad.href)
-                                    appState.selectedButtonHref = nil
-                                }
-                            },
-                            onDragEnd: { translation in
-                                let finalScreen = CGPoint(x: screenPt.x + translation.width, y: screenPt.y + translation.height)
-                                let newPlanPt = transform.toPlan(finalScreen)
-                                appState.moveKeypadPin(keypad.href, to: newPlanPt)
-                            }
-                        )
-                        .onHover { isOver in
-                            if isOver {
-                                hoveredKeypadHref = keypad.href
-                            } else if hoveredKeypadHref == keypad.href {
-                                hoveredKeypadHref = nil
-                            }
+                ForEach(appState.placedWallboxPins) { wbPin in
+                    let keypad = wbPin.lead
+                    let gangDevs = wbPin.devices
+                    let screenPt = transform.toScreen(wbPin.pin.point)
+                    let behaviorColors = linkedBehaviorColors(for: keypad)
+                    let hasDrift = gangDevs.contains { keypadHasDrift($0) }
+                    let isMirrored = gangDevs.contains { appState.mirrorGroup(for: $0.href) != nil }
+                    let mirrorMatchDev = gangDevs.first { mirrorCandidates.contains($0.href) }
+                    let isMirrorCandidate = mirrorMatchDev != nil
+                    let sharedTag = gangDevs.compactMap { peerTags[$0.href] }.first
+                    let isGangSelected: Bool = {
+                        if case .keypad(let sel) = appState.selection {
+                            return gangDevs.contains { $0.href == sel }
                         }
-                        .position(screenPt)
+                        return false
+                    }()
+                    let isXRayHit = gangDevs.contains { hoverSummary?.highlightedKeypads.contains($0.href) ?? false }
+                    let isGangHighlighted = gangDevs.contains { appState.highlightedKeypads.contains($0.href) } || isXRayHit
+                    let isGangPulsing = gangDevs.contains {
+                        appState.lastPressedKeypadHref == $0.href || appState.isLocatingDevice($0.href)
+                    } || isMirrorCandidate
+                    let isGangHovered = gangDevs.contains { hoveredKeypadHref == $0.href }
+                    let hasKeypadInGang = gangDevs.contains { $0.isPrimaryKeypad && !$0.isOccupancySensor }
+                    let hasDimmerInGang = gangDevs.contains { $0.isWallDimmer && !$0.isPrimaryKeypad }
+                    let wallboxMatchesFilter: Bool = {
+                        if isGangSelected || isGangHighlighted || isGangPulsing { return true }
+                        switch appState.floorPlanPinFilter {
+                        case .all:     return true
+                        case .keypads: return hasKeypadInGang
+                        case .dimmers: return hasDimmerInGang
+                        case .lights:  return false
+                        }
+                    }()
+                    let titleLabel = gangDevs.count > 1 ? appState.gangDisplayName(for: gangDevs) : appState.displayName(for: keypad)
+
+                    KeypadPinView(
+                        keypad: keypad,
+                        gangDevices: gangDevs,
+                        displayTitle: titleLabel,
+                        isOccupiedSensor: keypad.isOccupancySensor && appState.isOccupied(keypad),
+                        isSelected: isGangSelected,
+                        isHighlighted: isGangHighlighted,
+                        isPulsing: isGangPulsing,
+                        isMirrored: isMirrored,
+                        isMirrorCandidate: isMirrorCandidate,
+                        sharedPeerTag: sharedTag,
+                        hasDrift: hasDrift,
+                        behaviorColors: behaviorColors,
+                        isHovered: isGangHovered,
+                        isDraggable: isLayoutUnlocked,
+                        onSelect: {
+                            if let src = appState.mirrorPickSourceHref, let matchDev = mirrorMatchDev {
+                                appState.requestMirrorLink(sourceHref: src, targetHref: matchDev.href)
+                            } else {
+                                appState.selection = .keypad(keypad.href)
+                                appState.selectedButtonHref = nil
+                            }
+                        },
+                        onDragEnd: { translation in
+                            let finalScreen = CGPoint(x: screenPt.x + translation.width, y: screenPt.y + translation.height)
+                            let newPlanPt = transform.toPlan(finalScreen)
+                            appState.moveKeypadPin(keypad.href, to: newPlanPt)
+                        }
+                    )
+                    .opacity(wallboxMatchesFilter ? 1.0 : 0.14)
+                    .allowsHitTesting(wallboxMatchesFilter)
+                    .onHover { isOver in
+                        if isOver {
+                            hoveredKeypadHref = keypad.href
+                        } else if gangDevs.contains(where: { hoveredKeypadHref == $0.href }) {
+                            hoveredKeypadHref = nil
+                        }
                     }
+                    .position(screenPt)
                 }
 
                 // 4a. Visual Scene Painting Banner & Floating Quick Slider
@@ -612,17 +647,28 @@ struct FloorPlanCanvasView: View {
 
                         Spacer()
 
-                        HStack(spacing: 12) {
-                            Label("\(appState.totalPlacedZoneCount)/\(appState.displayZones.count) Lights", systemImage: "lightbulb.fill")
-                                .foregroundStyle(.amberAccent)
-                            Label("\(appState.userStore.keypadPins.count)/\(appState.allWallControls.count) Keypads & Switches", systemImage: "rectangle.grid.1x2.fill")
-                                .foregroundStyle(.cyan)
+                        // Crisp Map Pin Filter (All | Keypads | Dimmers | Lights)
+                        HStack(spacing: 3) {
+                            ForEach(FloorPlanPinFilter.allCases) { mf in
+                                let active = appState.floorPlanPinFilter == mf
+                                Button {
+                                    appState.floorPlanPinFilter = mf
+                                } label: {
+                                    Text(mf.rawValue)
+                                        .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(active ? Color.cyan.opacity(0.85) : Color.clear, in: Capsule())
+                                        .foregroundStyle(active ? Color.black : Color.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
-                        .font(.caption)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3.5)
                         .background(.ultraThinMaterial, in: Capsule())
                         .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+                        .help("Filter which pins are highlighted on the floor plan")
                     }
                     .padding(14)
                 }
@@ -1797,8 +1843,8 @@ private struct PaintZoneFloatingBar: View {
 
 private struct KeypadPinView: View {
     let keypad: LutronKeypadDevice
+    let gangDevices: [LutronKeypadDevice]
     let displayTitle: String
-    let gangCount: Int
     var isOccupiedSensor: Bool = false
     let isSelected: Bool
     let isHighlighted: Bool
@@ -1815,9 +1861,11 @@ private struct KeypadPinView: View {
 
     @State private var dragOffset: CGSize = .zero
 
+    private var gangCount: Int { gangDevices.count }
+
     var body: some View {
         let isSensor = keypad.isOccupancySensor
-        let isDimmerOnly = keypad.isWallDimmer && !keypad.isPrimaryKeypad
+        let isDimmerOnly = gangCount == 1 && keypad.isWallDimmer && !keypad.isPrimaryKeypad
         let isActive = isSelected || isHovered || isHighlighted || isPulsing || isMirrorCandidate || sharedPeerTag != nil || isOccupiedSensor || hasDrift
         let baseAccent: Color = isSensor ? (isOccupiedSensor ? .green : .teal) : (isDimmerOnly ? .green : .cyan)
         let bodyFill: Color = {
@@ -1864,6 +1912,28 @@ private struct KeypadPinView: View {
                                     .foregroundStyle(isSelected ? Color.black : (isOccupiedSensor ? Color.green : Color.white.opacity(isActive ? 0.95 : 0.65)))
                             )
                             .shadow(color: shadowColor, radius: isActive ? 5 : 0)
+                    } else if gangCount > 1 {
+                        // Sleek horizontal Multi-Gang Wallplate showing each slot side-by-side!
+                        let slotW: CGFloat = isActive ? 8 : 5.5
+                        let slotH: CGFloat = isActive ? 16 : 10
+                        let padH: CGFloat = isActive ? 4 : 3
+                        let padV: CGFloat = isActive ? 3.5 : 2.5
+                        HStack(spacing: isActive ? 2.5 : 1.8) {
+                            ForEach(gangDevices) { dev in
+                                let isKpSlot = dev.isPrimaryKeypad && !dev.isOccupancySensor
+                                let slotFill: Color = isSelected
+                                    ? Color.black.opacity(0.65)
+                                    : (isKpSlot ? Color.cyan.opacity(isActive ? 0.85 : 0.65) : Color.green.opacity(isActive ? 0.85 : 0.60))
+                                RoundedRectangle(cornerRadius: 1.4)
+                                    .fill(slotFill)
+                                    .frame(width: slotW, height: slotH)
+                            }
+                        }
+                        .padding(.horizontal, padH)
+                        .padding(.vertical, padV)
+                        .background(bodyFill, in: RoundedRectangle(cornerRadius: isActive ? 4.5 : 3))
+                        .overlay(RoundedRectangle(cornerRadius: isActive ? 4.5 : 3).stroke(bodyStroke, lineWidth: strokeW))
+                        .shadow(color: shadowColor, radius: isActive ? 5 : 0)
                     } else {
                         let w: CGFloat = isActive ? (isDimmerOnly ? 14 : 18) : (isDimmerOnly ? 9 : 11)
                         let h: CGFloat = isActive ? 22 : 13

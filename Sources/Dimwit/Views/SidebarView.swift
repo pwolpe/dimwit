@@ -9,29 +9,6 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum ControlTypeFilter: String, CaseIterable, Identifiable {
-    case all = "All"
-    case seeTouch = "seeTouch"
-    case sunnata = "Sunnata"
-    case pico = "Pico"
-    case dimmers = "Dimmers"
-    case sensors = "Sensors"
-
-    var id: String { rawValue }
-
-    func matches(_ kp: LutronKeypadDevice) -> Bool {
-        let lower = kp.deviceType.lowercased()
-        switch self {
-        case .all:      return true
-        case .seeTouch: return lower.contains("seetouch")
-        case .sunnata:  return lower.contains("sunnata")
-        case .pico:     return lower.contains("pico")
-        case .dimmers:  return kp.isWallDimmer && !kp.isPrimaryKeypad
-        case .sensors:  return kp.isOccupancySensor
-        }
-    }
-}
-
 enum LightQuickFilter: String, CaseIterable, Identifiable {
     case all = "All"
     case on = "On"
@@ -44,7 +21,6 @@ enum LightQuickFilter: String, CaseIterable, Identifiable {
 struct SidebarView: View {
     @Environment(AppState.self) private var appState
     @State private var tab: SidebarTab = .controls
-    @State private var controlFilter: ControlTypeFilter = .all
     @State private var unplacedControlsOnly = false
     @State private var lightFilter: LightQuickFilter = .all
     @State private var showNewRoomSheet = false
@@ -518,11 +494,36 @@ struct SidebarView: View {
 
     // MARK: - Controls Tab (Smart Hardware Type Pills: All | seeTouch | Sunnata | Pico | Dimmers + Unplaced!)
 
+    private struct SidebarControlEntry: Identifiable {
+        let id: String
+        let devices: [LutronKeypadDevice]
+        var isMultiGang: Bool { devices.count > 1 }
+    }
+
+    private func buildSidebarEntries(for controls: [LutronKeypadDevice]) -> [SidebarControlEntry] {
+        let visibleSet = Set(controls.map(\.href))
+        var seen = Set<String>()
+        var entries: [SidebarControlEntry] = []
+
+        for kp in controls {
+            guard !seen.contains(kp.href) else { continue }
+            let sibs = appState.wallboxSiblings(for: kp).filter { visibleSet.contains($0.href) }
+            if sibs.count > 1 {
+                for s in sibs { seen.insert(s.href) }
+                entries.append(SidebarControlEntry(id: "gang::\(sibs[0].href)", devices: sibs))
+            } else {
+                seen.insert(kp.href)
+                entries.append(SidebarControlEntry(id: kp.href, devices: [kp]))
+            }
+        }
+        return entries
+    }
+
     private var controlsList: some View {
         let allControls = appState.allWallControls
         let filtered = allControls.filter { kp in
-            guard controlFilter.matches(kp) else { return false }
-            if unplacedControlsOnly && appState.userStore.keypadPins[kp.href] != nil {
+            guard appState.controlFilter.matches(kp) else { return false }
+            if unplacedControlsOnly && appState.gangPin(for: kp) != nil {
                 return false
             }
             return true
@@ -535,24 +536,33 @@ struct SidebarView: View {
         }
 
         return VStack(spacing: 0) {
-            // Sleek horizontal type filter pills
+            // Sleek horizontal type filter pills (Keypads first! Syncs Floor Plan spotlight!)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
                     ForEach(ControlTypeFilter.allCases) { f in
                         let count = allControls.filter { f.matches($0) }.count
-                        let active = controlFilter == f
+                        let active = appState.controlFilter == f
                         Button {
-                            controlFilter = f
+                            appState.controlFilter = f
+                            // Automatically spotlight matching controls on the Floor Plan!
+                            switch f {
+                            case .keypads, .seeTouch, .sunnata, .pico:
+                                appState.floorPlanPinFilter = .keypads
+                            case .dimmers:
+                                appState.floorPlanPinFilter = .dimmers
+                            case .all, .sensors:
+                                appState.floorPlanPinFilter = .all
+                            }
                         } label: {
                             HStack(spacing: 3) {
                                 Text(f.rawValue)
                                 Text("\(count)")
-                                    .foregroundStyle(active ? Color.white.opacity(0.85) : Color.secondary)
+                                    .foregroundStyle(active ? Color.black.opacity(0.70) : Color.secondary)
                             }
                             .font(.system(size: 10.5, weight: active ? .semibold : .medium))
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(active ? Color.cyan.opacity(0.85) : Color.white.opacity(0.06), in: Capsule())
+                            .background(active ? Color.cyan : Color.white.opacity(0.06), in: Capsule())
                             .foregroundStyle(active ? Color.black : Color.primary)
                         }
                         .buttonStyle(.plain)
@@ -585,9 +595,14 @@ struct SidebarView: View {
             List {
                 ForEach(sortedRoomIds, id: \.self) { rid in
                     let rName = appState.room(byId: rid)?.name ?? (grouped[rid]?.first?.areaName ?? rid)
+                    let entries = buildSidebarEntries(for: grouped[rid] ?? [])
                     Section {
-                        ForEach(grouped[rid] ?? []) { kp in
-                            SidebarKeypadRow(kp: kp)
+                        ForEach(entries) { entry in
+                            if entry.isMultiGang {
+                                SidebarMultiGangGroupView(devices: entry.devices)
+                            } else if let only = entry.devices.first {
+                                SidebarKeypadRow(kp: only)
+                            }
                         }
                     } header: {
                         EditableRoomSectionHeader(roomId: rid, roomName: rName)
@@ -670,15 +685,74 @@ struct SidebarView: View {
     }
 }
 
+// MARK: - Sidebar Multi-Gang Wallbox Group Row
+
+private struct SidebarMultiGangGroupView: View {
+    @Environment(AppState.self) private var appState
+    let devices: [LutronKeypadDevice]
+
+    var body: some View {
+        let lead = devices.first(where: { $0.isPrimaryKeypad }) ?? devices[0]
+        let isPlaced = appState.gangPin(for: lead) != nil
+        let isPlacingThis: Bool = {
+            if case .keypad(let h) = appState.placementTarget {
+                return devices.contains { $0.href == h }
+            }
+            return false
+        }()
+        let pinColor: Color = isPlacingThis ? .amberAccent : (isPlaced ? .cyan : .secondary)
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("\(devices.count)-GANG")
+                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color.cyan.opacity(0.18), in: Capsule())
+                    .foregroundStyle(.cyan)
+                Text(appState.gangDisplayName(for: devices))
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    appState.placementTarget = isPlacingThis ? nil : .keypad(lead.href)
+                } label: {
+                    Image(systemName: isPlaced ? "mappin.circle.fill" : "mappin.and.ellipse")
+                        .foregroundStyle(pinColor)
+                }
+                .buttonStyle(.plain)
+                .help(isPlaced ? "Move this \(devices.count)-gang wallbox on the floor plan" : "Place this \(devices.count)-gang wallbox on the floor plan")
+            }
+
+            VStack(spacing: 2) {
+                ForEach(devices) { dev in
+                    SidebarKeypadRow(kp: dev, hidePinButton: true)
+                }
+            }
+            .padding(.leading, 8)
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(Color.cyan.opacity(0.28))
+                    .frame(width: 1.5)
+                    .padding(.leading, 2)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
 // MARK: - Sidebar Rows
 
 private struct SidebarKeypadRow: View {
     @Environment(AppState.self) private var appState
     let kp: LutronKeypadDevice
     var showRoomPrefix: Bool = false
+    var hidePinButton: Bool = false
 
     var body: some View {
-        let isPlaced = appState.userStore.keypadPins[kp.href] != nil
+        let siblings = appState.wallboxSiblings(for: kp)
+        let gangCount = siblings.count
+        let isPlaced = appState.gangPin(for: kp) != nil
         let isPlacingThis = appState.placementTarget == .keypad(kp.href)
         let isPico = kp.deviceType.lowercased().contains("pico")
         let isDimmerOnly = kp.isWallDimmer && !kp.isPrimaryKeypad
@@ -689,6 +763,7 @@ private struct SidebarKeypadRow: View {
         let cleanType = kp.deviceType.replacingOccurrences(of: "Keypad", with: "")
         let accent: Color = isSensor ? (isOccupied ? .green : .teal) : (isDimmerOnly ? .green : .cyan)
         let pinColor: Color = isPlacingThis ? .amberAccent : (isPlaced ? accent : .secondary)
+        let candidates = appState.gangCandidates(for: kp)
 
         let subtitle: String = {
             let roomPrefix = showRoomPrefix ? "\(appState.roomName(for: kp)) · " : ""
@@ -719,6 +794,14 @@ private struct SidebarKeypadRow: View {
                     Text(appState.displayName(for: kp))
                         .font(.callout.weight(.medium))
                         .lineLimit(1)
+                    if gangCount > 1 && !hidePinButton {
+                        Text("\(gangCount)g")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.cyan.opacity(0.18), in: Capsule())
+                            .foregroundStyle(.cyan)
+                    }
                     if isMirrored {
                         Image(systemName: "infinity")
                             .font(.system(size: 9, weight: .bold))
@@ -736,14 +819,16 @@ private struct SidebarKeypadRow: View {
                     .lineLimit(1)
             }
             Spacer()
-            Button {
-                appState.placementTarget = isPlacingThis ? nil : .keypad(kp.href)
-            } label: {
-                Image(systemName: isPlaced ? "mappin.circle.fill" : "mappin.and.ellipse")
-                    .foregroundStyle(pinColor)
+            if !hidePinButton {
+                Button {
+                    appState.placementTarget = isPlacingThis ? nil : .keypad(kp.href)
+                } label: {
+                    Image(systemName: isPlaced ? "mappin.circle.fill" : "mappin.and.ellipse")
+                        .foregroundStyle(pinColor)
+                }
+                .buttonStyle(.plain)
+                .help(isPlaced ? "Move on floor plan" : "Place on floor plan")
             }
-            .buttonStyle(.plain)
-            .help(isPlaced ? "Re-place on floor plan" : "Place on floor plan")
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
@@ -751,6 +836,32 @@ private struct SidebarKeypadRow: View {
         .onTapGesture {
             appState.selection = .keypad(kp.href)
             appState.selectedButtonHref = nil
+        }
+        .contextMenu {
+            if !candidates.isEmpty {
+                Menu("Group in Multi-Gang with…") {
+                    ForEach(candidates) { other in
+                        Button("\(appState.displayName(for: other))") {
+                            appState.groupIntoWallbox(deviceHref: kp.href, partnerHref: other.href)
+                        }
+                    }
+                }
+            }
+            if gangCount > 1 {
+                Button("Remove from \(gangCount)-Gang Box") {
+                    appState.ungroupFromWallbox(deviceHref: kp.href)
+                }
+            }
+            Divider()
+            Button(isPlaced ? "Move Pin on Floor Plan" : "Place on Floor Plan") {
+                appState.viewMode = .floorPlan
+                appState.placementTarget = .keypad(kp.href)
+            }
+            if isPlaced {
+                Button("Remove Pin from Plan", role: .destructive) {
+                    appState.removeKeypadPin(kp.href)
+                }
+            }
         }
     }
 }

@@ -284,6 +284,18 @@ struct LinkedLightGroup: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+struct CustomWallboxGroup: Codable, Identifiable, Hashable, Sendable {
+    let id: UUID
+    var name: String
+    var deviceHrefs: [String] // Ordered left-to-right in the physical multi-gang wallbox
+
+    init(id: UUID = UUID(), name: String, deviceHrefs: [String]) {
+        self.id = id
+        self.name = name
+        self.deviceHrefs = deviceHrefs
+    }
+}
+
 /// User-authored Dimwit configuration persisted locally in ~/Library/Application Support/Dimwit.
 struct DimwitUserStore: Codable, Sendable {
     var host: String = ""
@@ -308,6 +320,8 @@ struct DimwitUserStore: Codable, Sendable {
     var zoneMinLevels: [String: Int] = [:]                  // zoneHref -> Low-End Trim % (1...60)
     var lastPhotoFolderPath: String? = nil                  // Persisted folder for Resume Photo Setup
     var resolvedPhotoFiles: [String: String] = [:]          // filename -> "placed:<wbId>" | "skipped" | "duplicate"
+    var customWallboxGroups: [CustomWallboxGroup] = []      // User-grouped multi-gang wallboxes
+    var ungroupedDeviceHrefs: [String] = []                 // RA3 station devices manually split into standalone
 
     enum CodingKeys: String, CodingKey {
         case host, certsDirectory, behaviors, pointers, mirrorGroups, linkedLightGroups
@@ -316,6 +330,7 @@ struct DimwitUserStore: Codable, Sendable {
         case customRooms, hiddenAreaHrefs, zoneRoomOverrides, keypadRoomOverrides
         case deviceFinishes, buttonEngravings, floorPlanRoomLinks, zoneMinLevels
         case lastPhotoFolderPath, resolvedPhotoFiles
+        case customWallboxGroups, ungroupedDeviceHrefs
     }
 
     init() {}
@@ -344,6 +359,8 @@ struct DimwitUserStore: Codable, Sendable {
         zoneMinLevels = try c.decodeIfPresent([String: Int].self, forKey: .zoneMinLevels) ?? [:]
         lastPhotoFolderPath = try c.decodeIfPresent(String.self, forKey: .lastPhotoFolderPath)
         resolvedPhotoFiles = try c.decodeIfPresent([String: String].self, forKey: .resolvedPhotoFiles) ?? [:]
+        customWallboxGroups = try c.decodeIfPresent([CustomWallboxGroup].self, forKey: .customWallboxGroups) ?? []
+        ungroupedDeviceHrefs = try c.decodeIfPresent([String].self, forKey: .ungroupedDeviceHrefs) ?? []
     }
 }
 
