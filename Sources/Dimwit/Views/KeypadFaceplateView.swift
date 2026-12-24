@@ -659,6 +659,15 @@ struct KeypadFaceplateView: View {
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .contentShape(Rectangle())
+        .onHover { isOver in
+            guard btn.primaryPresetHref != nil else { return }
+            if isOver {
+                appState.previewButtonHref = btn.href
+                appState.previewSlot = .primary
+            } else if appState.previewButtonHref == btn.href {
+                appState.previewButtonHref = nil
+            }
+        }
         .onTapGesture {
             let now = Date()
             let isDoubleClick = (lastTapButtonHref == btn.href) && (now.timeIntervalSince(lastTapAt) < 0.45)
@@ -743,6 +752,15 @@ struct KeypadFaceplateView: View {
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .contentShape(Circle())
+        .onHover { isOver in
+            guard btn.primaryPresetHref != nil else { return }
+            if isOver {
+                appState.previewButtonHref = btn.href
+                appState.previewSlot = .primary
+            } else if appState.previewButtonHref == btn.href {
+                appState.previewButtonHref = nil
+            }
+        }
         .onTapGesture {
             let now = Date()
             let isDoubleClick = (lastTapButtonHref == btn.href) && (now.timeIntervalSince(lastTapAt) < 0.45)

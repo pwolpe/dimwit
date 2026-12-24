@@ -1657,6 +1657,7 @@ private struct SelectedButtonDirectEditor: View {
     @State private var isDirty = false
     @State private var livePreviewWhileEditing = true
     @State private var showOffSliders = false
+    @State private var showLadderSheet = false
     @State private var loadedKey: String = ""
     @State private var showEngravingEditor = false
 
@@ -2018,6 +2019,25 @@ private struct SelectedButtonDirectEditor: View {
         .onChange(of: syncFingerprint) { _, _ in
             reloadDraftFromLive()
         }
+        .sheet(isPresented: $showLadderSheet) {
+            LadderScaleSheet(
+                keypad: keypad,
+                referenceButton: button,
+                baseTargets: draftTargets
+            )
+        }
+    }
+
+    private func applyQuickScale(percent: Int) {
+        let scaled = appState.scaledTargets(from: draftTargets, percent: percent, belowTrim: .clampToTrim)
+        draftTargets = scaled
+        isDirty = true
+        if livePreviewWhileEditing {
+            for t in scaled {
+                let lvl = t.kind == .dimmed ? t.level : (t.switchedOn ? 100 : 0)
+                appState.setLiveZoneLevel(t.zoneHref, level: lvl, immediate: true)
+            }
+        }
     }
 
     private func isTargetActive(_ target: BehaviorTarget) -> Bool {
@@ -2229,6 +2249,32 @@ private struct SelectedButtonDirectEditor: View {
             .tint(livePreviewWhileEditing ? .green : .secondary)
             .controlSize(.mini)
             .help("Dim lights live in the room as you adjust sliders below")
+
+            if !draftTargets.isEmpty {
+                Menu {
+                    Section("Scale This Button (Trim-Safe)") {
+                        Button("Brighter (+15%)") { applyQuickScale(percent: 115) }
+                        Button("Dimmer (−15%)") { applyQuickScale(percent: 85) }
+                        Divider()
+                        Button("Scale to 75%") { applyQuickScale(percent: 75) }
+                        Button("Scale to 50%") { applyQuickScale(percent: 50) }
+                        Button("Scale to 25%") { applyQuickScale(percent: 25) }
+                    }
+                    if keypad.programmedButtons.count >= 2 {
+                        Divider()
+                        Button {
+                            showLadderSheet = true
+                        } label: {
+                            Label("Auto-Fill Keypad Ladder…", systemImage: "chart.bar.fill")
+                        }
+                    }
+                } label: {
+                    Label("Scale", systemImage: "slider.horizontal.below.rectangle")
+                        .font(.caption2.weight(.medium))
+                }
+                .controlSize(.mini)
+                .help("Scale this scene or auto-generate a trim-safe dimming ladder across the keypad")
+            }
 
             Button {
                 appState.startPainting(button: button, slot: activeSlot)
@@ -3361,5 +3407,192 @@ private struct EntityAIExplainerCard: View {
         .padding(9)
         .background(Color.purple.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.purple.opacity(0.24), lineWidth: 1))
+    }
+}
+
+// MARK: - Trim-Safe Multi-Button Dimming Ladder Sheet
+
+private struct LadderScaleSheet: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
+
+    let keypad: LutronKeypadDevice
+    let referenceButton: LutronButton
+    let baseTargets: [BehaviorTarget]
+
+    struct LadderRow: Identifiable {
+        let button: LutronButton
+        var enabled: Bool
+        var percent: Int
+        var id: String { button.href }
+    }
+
+    @State private var rows: [LadderRow] = []
+    @State private var belowTrimPolicy: BelowTrimPolicy = .clampToTrim
+    @State private var isApplying = false
+
+    private var twinCount: Int {
+        appState.mirrorGroup(for: keypad.href)?.keypadHrefs.count ?? 1
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Auto-Scale Keypad Ladder")
+                        .font(.title3.bold())
+                    Text("Uses **\(referenceButton.displayLabel)** (\(baseTargets.count) lights) as 100% baseline and scales the other buttons smoothly while protecting Low-End Trim.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Close") { dismiss() }
+                    .keyboardShortcut(.escape, modifiers: [])
+            }
+
+            HStack {
+                Text("If scaled below Low-End Trim:")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Picker("", selection: $belowTrimPolicy) {
+                    ForEach(BelowTrimPolicy.allCases) { p in
+                        Text(p.rawValue).tag(p)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 220)
+                Spacer()
+            }
+
+            Divider()
+
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach($rows) { $row in
+                        let preview = appState.scaledTargets(
+                            from: baseTargets,
+                            percent: row.percent,
+                            belowTrim: belowTrimPolicy
+                        )
+                        let litCount = preview.filter { $0.kind == .dimmed ? $0.level > 0 : $0.switchedOn }.count
+                        let clampedCount = preview.filter { t in
+                            guard t.kind == .dimmed, t.level > 0,
+                                  let minT = appState.lowEndTrim(for: t.zoneHref) else { return false }
+                            return t.level == minT
+                        }.count
+
+                        HStack(spacing: 10) {
+                            Toggle("", isOn: $row.enabled)
+                                .labelsHidden()
+                                .toggleStyle(.checkbox)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text("#\(row.button.buttonNumber)")
+                                        .font(.caption2.bold().monospacedDigit())
+                                        .foregroundStyle(.cyan)
+                                    Text(row.button.displayLabel)
+                                        .font(.callout.weight(.semibold))
+                                        .lineLimit(1)
+                                }
+                                if row.percent == 0 {
+                                    Text("All \(preview.count) lights Off")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text("\(litCount) lit" + (clampedCount > 0 ? " · \(clampedCount) at Low-End Trim" : ""))
+                                        .font(.caption2)
+                                        .foregroundStyle(clampedCount > 0 ? Color.amberAccent : Color.secondary)
+                                }
+                            }
+                            .frame(width: 170, alignment: .leading)
+
+                            Slider(
+                                value: Binding(
+                                    get: { Double(row.percent) },
+                                    set: { row.percent = Int(($0 / 5.0).rounded()) * 5 }
+                                ),
+                                in: 0...100,
+                                step: 5
+                            )
+                            .tint(row.percent == 0 ? .secondary : .amberAccent)
+                            .disabled(!row.enabled)
+
+                            Text(row.percent == 0 ? "Off" : "\(row.percent)%")
+                                .font(.caption.bold().monospacedDigit())
+                                .foregroundStyle(row.enabled ? (row.percent == 0 ? Color.secondary : Color.amberAccent) : Color.secondary.opacity(0.4))
+                                .frame(width: 38, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(row.enabled ? 0.05 : 0.02), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                    }
+                }
+            }
+            .frame(maxHeight: 310)
+
+            Divider()
+
+            HStack {
+                let enabledCount = rows.filter(\.enabled).count
+                if twinCount > 1 {
+                    Label("Updates all \(twinCount) linked keypads automatically", systemImage: "infinity")
+                        .font(.caption2)
+                        .foregroundStyle(.cyan)
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button {
+                    let chosen = rows.filter(\.enabled).map { ($0.button, PresetSlot.primary, $0.percent) }
+                    guard !chosen.isEmpty else { return }
+                    isApplying = true
+                    Task {
+                        await appState.applyLadderScale(
+                            baseTargets: baseTargets,
+                            steps: chosen,
+                            belowTrim: belowTrimPolicy
+                        )
+                        isApplying = false
+                        dismiss()
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if isApplying { ProgressView().controlSize(.mini) }
+                        Text("Apply to \(enabledCount) Button\(enabledCount == 1 ? "" : "s")")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.amberAccent)
+                .disabled(isApplying || rows.filter(\.enabled).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+        .onAppear {
+            buildInitialRows()
+        }
+    }
+
+    private func buildInitialRows() {
+        let others = keypad.programmedButtons
+            .filter { $0.href != referenceButton.href }
+            .sorted { $0.buttonNumber < $1.buttonNumber }
+        let total = others.count
+        rows = others.enumerated().map { idx, btn in
+            let lower = btn.displayLabel.lowercased()
+            let isLikelyOff = lower.contains("off") || lower.contains("away") || (btn.engraving.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && idx == total - 1)
+            let suggested: Int
+            if isLikelyOff {
+                suggested = 0
+            } else {
+                // Smooth descending curve (e.g. 80%, 60%, 40%, 20%)
+                let activeSteps = max(1, total)
+                let frac = 1.0 - (Double(idx + 1) / Double(activeSteps + 1))
+                suggested = max(10, min(90, Int((frac * 100.0 / 5.0).rounded()) * 5))
+            }
+            return LadderRow(button: btn, enabled: true, percent: suggested)
+        }
     }
 }

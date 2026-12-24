@@ -32,7 +32,7 @@ struct FloorPlanCanvasView: View {
                 || appState.photoMapperSession != nil
                 || appState.placementTarget != nil
             let hoverSummary: HoverXRaySummary? = {
-                guard appState.paintingSession == nil, appState.placementTarget == nil else { return nil }
+                guard appState.paintingSession == nil, appState.placementTarget == nil, appState.previewButtonHref == nil else { return nil }
                 if let zh = hoveredZoneHref {
                     return appState.hoverSummary(forZone: zh)
                 }
@@ -41,6 +41,8 @@ struct FloorPlanCanvasView: View {
                 }
                 return nil
             }()
+            let previewMap = appState.previewButtonTargets
+            let isPreviewingButton = previewMap != nil
 
             ZStack {
                 Color(red: 0.085, green: 0.095, blue: 0.115)
@@ -62,7 +64,9 @@ struct FloorPlanCanvasView: View {
                     drawMirrorBridges(in: &ctx, t: transform)
                     drawLinkedLightBridges(in: &ctx, t: transform)
                     drawSharedSceneArcs(in: &ctx, t: transform)
-                    if let xray = hoverSummary {
+                    if let pMap = previewMap {
+                        drawButtonPreviewBeams(previewTargets: pMap, in: &ctx, t: transform)
+                    } else if let xray = hoverSummary {
                         drawHoverXRay(xray, in: &ctx, t: transform)
                     } else {
                         drawSelectionHardwiredWires(in: &ctx, t: transform)
@@ -134,6 +138,9 @@ struct FloorPlanCanvasView: View {
                             if let pt = paintedTarget {
                                 return pt.kind == .dimmed ? pt.level : (pt.switchedOn ? 100 : 0)
                             }
+                            if let pMap = previewMap {
+                                return pMap[zone.href] ?? 0
+                            }
                             return isPainting ? 0 : (appState.zoneLevels[zone.href] ?? 0)
                         }()
                         let isXRayHighlighted = hoverSummary?.highlightedZones.contains(zone.href) ?? false
@@ -142,6 +149,10 @@ struct FloorPlanCanvasView: View {
                                 return pt.kind == .dimmed ? "\(pt.level)%" : (pt.switchedOn ? "On" : "Off")
                             }
                             if isPainting { return nil }
+                            if let pMap = previewMap {
+                                guard let pLvl = pMap[zone.href] else { return nil }
+                                return pLvl > 0 ? (zone.isSwitched ? "On" : "\(pLvl)%") : "Off"
+                            }
                             if isXRayHighlighted { return "\(displayLevel)%" }
                             return appState.highlightedZones[zone.href]
                         }()
@@ -155,9 +166,9 @@ struct FloorPlanCanvasView: View {
                                 : (appState.selection == .zone(primaryHref) || appState.isLocatingZone(primaryHref)),
                             isLinkedLight: isLinkedLight,
                             isLinkCandidate: isLightLinkCandidate,
-                            isPaintingMode: isPainting,
-                            isIncludedInPaint: paintedTarget != nil,
-                            paintAccent: paintSession?.accentColor ?? .amberAccent,
+                            isPaintingMode: isPainting || isPreviewingButton,
+                            isIncludedInPaint: isPainting ? (paintedTarget != nil) : (previewMap?[zone.href] != nil),
+                            paintAccent: isPainting ? (paintSession?.accentColor ?? .amberAccent) : .cyan,
                             highlightTarget: highlightLabel,
                             isHovered: hoveredZoneHref == zone.href,
                             isDraggable: isLayoutUnlocked,
@@ -457,7 +468,50 @@ struct FloorPlanCanvasView: View {
                     }
                 }
 
-                // 4d. Live Hover X-Ray Plain-English Explanation Card (bottom-left, never blocks pins!)
+                // 4d. Blueprint Preview Top Pill (when hovering any button on faceplate or Floor Plan bar!)
+                if let pBtnHref = appState.previewButtonHref,
+                   let pBtn = appState.buttonByHref[pBtnHref],
+                   let pKp = appState.keypadByHref[pBtn.deviceHref],
+                   let pMap = previewMap {
+                    let litCount = pMap.values.filter { $0 > 0 }.count
+                    let offCount = pMap.count - litCount
+                    VStack {
+                        HStack(spacing: 8) {
+                            Image(systemName: "eye.fill")
+                                .foregroundStyle(.cyan)
+                            Text("Previewing **\(appState.displayName(for: pKp)) · \(pBtn.displayLabel)**")
+                                .font(.callout)
+                            Text("· \(litCount) lit\(offCount > 0 ? ", \(offCount) off" : "")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Color.cyan.opacity(0.65), lineWidth: 1.2))
+                        .shadow(radius: 10)
+                        .padding(.top, 14)
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
+                }
+
+                // 4e. Floor Plan Interactive Keypad Button Bar (hover any button right on the blueprint to preview!)
+                if case .keypad(let selKpHref) = appState.selection,
+                   let selKp = appState.keypadByHref[selKpHref],
+                   selKp.isPrimaryKeypad,
+                   !selKp.programmedButtons.isEmpty,
+                   appState.paintingSession == nil,
+                   appState.placementTarget == nil,
+                   appState.photoMapperSession == nil {
+                    VStack {
+                        Spacer()
+                        FloorPlanKeypadButtonBar(keypad: selKp)
+                            .padding(.bottom, 58)
+                    }
+                }
+
+                // 4f. Live Hover X-Ray Plain-English Explanation Card (bottom-left, never blocks pins!)
                 if let xray = hoverSummary {
                     VStack {
                         Spacer()
@@ -901,6 +955,39 @@ struct FloorPlanCanvasView: View {
                         .foregroundStyle(Color.amberAccent.opacity(0.88))
                 )
                 ctx.draw(sub, at: CGPoint(x: pt.x, y: pt.y + fontSize + 2), anchor: .center)
+            }
+        }
+    }
+
+    /// Draws live Blueprint Preview beams from the previewed keypad (and its linked twins!) to its lights.
+    private func drawButtonPreviewBeams(previewTargets: [String: Int], in ctx: inout GraphicsContext, t: PlanTransform) {
+        guard let btnHref = appState.previewButtonHref,
+              let btn = appState.buttonByHref[btnHref] else { return }
+        let sourceKeypads: [String] = {
+            if let mg = appState.mirrorGroup(for: btn.deviceHref) {
+                return mg.keypadHrefs
+            }
+            return [btn.deviceHref]
+        }()
+
+        for kpHref in sourceKeypads {
+            guard let kpPin = appState.userStore.keypadPins[kpHref] else { continue }
+            let kpPt = t.toScreen(kpPin.point)
+            for (zHref, lvl) in previewTargets {
+                let isLit = lvl > 0
+                let color: Color = isLit ? .amberAccent : .cyan
+                for fx in appState.fixtures(for: zHref) {
+                    let zPt = t.toScreen(fx.midpoint)
+                    let mid = CGPoint(x: (kpPt.x + zPt.x) / 2, y: (kpPt.y + zPt.y) / 2)
+                    let dx = zPt.x - kpPt.x
+                    let dy = zPt.y - kpPt.y
+                    let ctrl = CGPoint(x: mid.x - dy * 0.08, y: mid.y + dx * 0.08)
+                    var curve = Path()
+                    curve.move(to: kpPt)
+                    curve.addQuadCurve(to: zPt, control: ctrl)
+                    ctx.stroke(curve, with: .color(color.opacity(isLit ? 0.24 : 0.12)), style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+                    ctx.stroke(curve, with: .color(color.opacity(isLit ? 0.85 : 0.45)), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [5, 4]))
+                }
             }
         }
     }
@@ -1403,6 +1490,86 @@ private struct FixturePinView: View {
                 },
             including: isDraggable ? .all : .subviews
         )
+    }
+}
+
+// MARK: - Floor Plan Floating Keypad Button Bar (Hover right on the blueprint to preview any button!)
+
+private struct FloorPlanKeypadButtonBar: View {
+    @Environment(AppState.self) private var appState
+    let keypad: LutronKeypadDevice
+
+    var body: some View {
+        let buttons = keypad.programmedButtons.sorted { $0.buttonNumber < $1.buttonNumber }
+        HStack(spacing: 6) {
+            Text(appState.displayName(for: keypad))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            Divider().frame(height: 16)
+
+            ForEach(buttons) { btn in
+                buttonPill(btn)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.cyan.opacity(0.35), lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 12)
+    }
+
+    @ViewBuilder
+    private func buttonPill(_ btn: LutronButton) -> some View {
+        let isSelected = appState.selectedButtonHref == btn.href
+        let isPreviewing = appState.previewButtonHref == btn.href
+        let count = btn.primaryPresetHref.flatMap { appState.assignmentsByPreset[$0]?.count } ?? 0
+        let labelText = btn.engraving.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "#\(btn.buttonNumber)"
+            : btn.displayLabel
+        let bgColor: Color = isPreviewing ? Color.cyan.opacity(0.24) : (isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.05))
+        let strokeColor: Color = isPreviewing ? Color.cyan : (isSelected ? Color.white.opacity(0.35) : Color.white.opacity(0.10))
+        let strokeW: CGFloat = isPreviewing ? 1.4 : 0.8
+        let countColor: Color = isPreviewing ? .cyan : .secondary
+        let playColor: Color = isPreviewing ? .amberAccent : .secondary
+
+        HStack(spacing: 4) {
+            Text(labelText)
+                .font(.caption.weight(isSelected || isPreviewing ? .semibold : .medium))
+                .lineLimit(1)
+            if count > 0 {
+                Text("\(count)")
+                    .font(.system(size: 9, weight: .bold).monospacedDigit())
+                    .foregroundStyle(countColor)
+            }
+            Button {
+                appState.pressButtonLive(btn.href)
+            } label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 8))
+                    .foregroundStyle(playColor)
+            }
+            .buttonStyle(.plain)
+            .help("Press \(labelText) live on RA3")
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(bgColor, in: Capsule())
+        .overlay(Capsule().stroke(strokeColor, lineWidth: strokeW))
+        .contentShape(Capsule())
+        .onTapGesture {
+            appState.selectedButtonHref = btn.href
+            appState.selectedSlot = .primary
+        }
+        .onHover { isOver in
+            if isOver {
+                appState.previewButtonHref = btn.href
+                appState.previewSlot = .primary
+            } else if appState.previewButtonHref == btn.href {
+                appState.previewButtonHref = nil
+            }
+        }
     }
 }
 

@@ -27,6 +27,17 @@ struct DimwitApp: App {
                     appState.openPhotoMapperPicker()
                 }
                 Divider()
+                Menu("Export Engraving Order Sheet") {
+                    Button("Printable Spec Sheet (HTML / PDF)…") {
+                        EngravingExporter.exportHTMLWithSavePanel(appState: appState)
+                    }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
+
+                    Button("Spreadsheet (CSV)…") {
+                        EngravingExporter.exportCSVWithSavePanel(appState: appState)
+                    }
+                }
+                Divider()
                 Button("Sync with RadioRA 3") {
                     Task { await appState.syncFromProcessor(forceAssignmentRefresh: true) }
                 }

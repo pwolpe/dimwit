@@ -118,6 +118,13 @@ struct ActiveLocateSession: Equatable {
     }
 }
 
+enum BelowTrimPolicy: String, CaseIterable, Identifiable {
+    case clampToTrim = "Clamp to Trim"
+    case turnOff = "Turn Off"
+
+    var id: String { rawValue }
+}
+
 struct HoverXRaySummary {
     let entityKey: String
     let title: String
@@ -178,6 +185,8 @@ final class AppState {
     var selection: AppSelection = .none
     var selectedButtonHref: String?
     var selectedSlot: PresetSlot = .primary
+    var previewButtonHref: String?         // Hover-previewing a button's scene live on the Floor Plan!
+    var previewSlot: PresetSlot = .primary
     var placementTarget: PlacementTarget?
     var paintingSession: ScenePaintSession?
     var auditWarningCount: Int = 0
@@ -3304,6 +3313,69 @@ final class AppState {
         return matchedCount
     }
 
+    /// Blueprint Preview: target levels (0..100) for every zone controlled by `previewButtonHref`.
+    var previewButtonTargets: [String: Int]? {
+        guard let btnHref = previewButtonHref,
+              let btn = buttonByHref[btnHref],
+              let pHref = presetHref(for: btn, slot: previewSlot) else {
+            return nil
+        }
+        var map: [String: Int] = [:]
+        for a in assignmentsByPreset[pHref] ?? [] {
+            let lvl = a.kind == .dimmed ? (a.level ?? 0) : ((a.switchedOn ?? false) ? 100 : 0)
+            map[a.zoneHref] = lvl
+        }
+        return map
+    }
+
+    /// Smart trim-aware scaling for a single button or an entire dimming ladder (e.g. ••••• -> •).
+    func scaledTargets(
+        from base: [BehaviorTarget],
+        percent: Int,
+        belowTrim: BelowTrimPolicy = .clampToTrim
+    ) -> [BehaviorTarget] {
+        let pct = max(0, min(200, percent))
+        return base.map { t in
+            var copy = t
+            if pct == 0 {
+                copy.level = 0
+                copy.switchedOn = false
+                return copy
+            }
+            if t.kind == .switched {
+                // Keep switched fixtures On for normal dim steps; turn Off on ultra-low nightlight steps (<25%)
+                copy.switchedOn = t.switchedOn && (pct >= 25)
+                return copy
+            }
+            guard t.level > 0 else {
+                copy.level = 0
+                return copy
+            }
+            let raw = Int(round(Double(t.level) * Double(pct) / 100.0))
+            if let minTrim = lowEndTrim(for: t.zoneHref), raw < minTrim {
+                copy.level = (belowTrim == .clampToTrim) ? minTrim : 0
+            } else {
+                copy.level = max(1, min(100, raw))
+            }
+            return copy
+        }
+    }
+
+    /// Applies an entire multi-button dimming ladder to RA3 (automatically syncing all Linked Keypads & Linked Buttons!).
+    func applyLadderScale(
+        baseTargets: [BehaviorTarget],
+        steps: [(button: LutronButton, slot: PresetSlot, percent: Int)],
+        belowTrim: BelowTrimPolicy
+    ) async {
+        guard !steps.isEmpty else { return }
+        for step in steps {
+            let scaled = scaledTargets(from: baseTargets, percent: step.percent, belowTrim: belowTrim)
+            await saveButtonTargetsInPlace(button: step.button, slot: step.slot, targets: scaled)
+        }
+        statusBanner = "Updated \(steps.count) ladder button\(steps.count == 1 ? "" : "s") on RA3"
+        clearStatusBannerSoon()
+    }
+
     func roomLiveBrightness(forFloorPlanRoom fpRoomId: String) -> (brightness: Double, anyOn: Bool, avgPercent: Int, isOccupied: Bool) {
         let rIds = Set(userStore.floorPlanRoomLinks[fpRoomId] ?? [])
         guard !rIds.isEmpty else { return (0, false, 0, false) }
@@ -3313,6 +3385,20 @@ final class AppState {
         }
         let occupied = rIds.contains { areaOccupancy[$0]?.lowercased() == "occupied" }
         guard !matchingZones.isEmpty else { return (0, false, 0, occupied) }
+
+        if let previewMap = previewButtonTargets {
+            let affected = matchingZones.filter { previewMap[$0.href] != nil }
+            guard !affected.isEmpty else { return (0, false, 0, false) }
+            var total = 0
+            var anyOn = false
+            for z in affected {
+                let lvl = previewMap[z.href] ?? 0
+                total += lvl
+                if lvl > 0 { anyOn = true }
+            }
+            let avg = Int(round(Double(total) / Double(affected.count)))
+            return (Double(avg) / 100.0, anyOn, avg, false)
+        }
 
         var total = 0
         var anyOn = false
@@ -3446,7 +3532,7 @@ final class AppState {
         saveUserStore()
     }
 
-    private func clearStatusBannerSoon() {
+    func clearStatusBannerSoon() {
         Task {
             try? await Task.sleep(for: .seconds(2.5))
             if !self.isSyncing {

@@ -298,10 +298,26 @@ struct EngravingEditorView: View {
             Divider()
 
             HStack {
+                Menu {
+                    Button("Printable Spec Sheet (HTML / PDF)…") {
+                        onDismiss()
+                        EngravingExporter.exportHTMLWithSavePanel(appState: appState)
+                    }
+                    Button("Spreadsheet (CSV)…") {
+                        onDismiss()
+                        EngravingExporter.exportCSVWithSavePanel(appState: appState)
+                    }
+                } label: {
+                    Label("Order Sheet", systemImage: "doc.text")
+                        .font(.caption)
+                }
+                .controlSize(.small)
+                .help("Export Lutron engraving order sheet for all keypads")
+
+                Spacer()
                 Button("Cancel") {
                     onDismiss()
                 }
-                Spacer()
                 Button(isBlank ? "Save Blank to RA3" : "Save to RA3") {
                     var finalStyle = style
                     finalStyle.alignment = resolvedAlignment
