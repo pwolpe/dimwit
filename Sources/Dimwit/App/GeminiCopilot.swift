@@ -120,12 +120,21 @@ enum GeminiCopilotService {
             lines.append("- \(r.id) | \(r.name)\(fpNote)")
         }
 
-        lines.append("\nLOADS (href | room | name | type | live% | optional lowEndTrim):")
+        lines.append("\nLOADS (href | room | name | type | live% | hardwired dimmer | optional lowEndTrim):")
         for z in appState.zones {
             let lvl = appState.zoneLevels[z.href] ?? 0
             let grpNote = appState.linkedLightGroup(for: z.href).map { " [linked:\($0.name)]" } ?? ""
             let trimNote = appState.lowEndTrim(for: z.href).map { " [lowEndTrim:\($0)%]" } ?? ""
-            lines.append("- \(z.href) | \(appState.roomName(for: z)) | \(z.name) | \(z.controlType) | \(lvl)%\(trimNote)\(grpNote)")
+            let hw = appState.allWallControls.filter { $0.localZoneHrefs.contains(z.href) }
+                .map { ctrl -> String in
+                    let hid = appState.isHiddenControl(ctrl.href) ? " (hidden)" : ""
+                    return "\(appState.roomName(for: ctrl)) · \(appState.displayName(for: ctrl))\(hid)"
+                }
+            let companions = appState.wiredCompanions(forZone: z.href).map {
+                "\(appState.roomName(for: $0.anchor)) · \($0.slot.label) (3-way companion)"
+            }
+            let wiringDesc = (hw + companions).isEmpty ? "" : " [wired: \((hw + companions).joined(separator: " + "))]"
+            lines.append("- \(z.href) | \(appState.roomName(for: z)) | \(z.name) | \(z.controlType) | \(lvl)%\(wiringDesc)\(trimNote)\(grpNote)")
         }
 
         lines.append("\nKEYPADS & BUTTONS:")
@@ -134,12 +143,16 @@ enum GeminiCopilotService {
             lines.append("* \(kp.href) | \(appState.roomName(for: kp)) | \(appState.displayName(for: kp)) (\(kp.deviceType))\(mirrorNote)")
             for btn in kp.programmedButtons {
                 let assigns = btn.primaryPresetHref.flatMap { appState.assignmentsByPreset[$0] } ?? []
-                let sample = assigns.prefix(8).map { a in
+                let sample = assigns.prefix(12).map { a in
                     let zn = appState.zoneByHref[a.zoneHref]?.name ?? a.zoneHref
-                    return "\(zn)=\(a.summaryValue)"
+                    let rn = appState.zoneByHref[a.zoneHref].map { appState.roomName(for: $0) } ?? ""
+                    return "\(rn):\(zn)=\(a.summaryValue)"
                 }.joined(separator: ", ")
-                let extra = assigns.count > 8 ? " +\(assigns.count - 8) more" : ""
-                lines.append("  - \(btn.href) | #\(btn.buttonNumber) \"\(btn.engraving)\" (\(assigns.count) lights: \(sample)\(extra))")
+                let extra = assigns.count > 12 ? " +\(assigns.count - 12) more" : ""
+                let behNote = appState.pointer(for: btn.href, slot: .primary)
+                    .flatMap { appState.behaviorById[$0.behaviorId] }
+                    .map { " [linkedButton:\($0.name)]" } ?? ""
+                lines.append("  - \(btn.href) | #\(btn.buttonNumber) \"\(btn.engraving)\"\(behNote) (\(assigns.count) lights: \(sample)\(extra))")
             }
         }
 
@@ -342,5 +355,80 @@ enum GeminiCopilotService {
             throw GeminiCopilotError.invalidResponse("Invalid UTF-8")
         }
         return try JSONDecoder().decode(CopilotReply.self, from: replyData)
+    }
+
+    /// Generates crisp, ultra-short (<= 14 words) plain-English summaries for keypad scenes in one batched Gemini Flash call.
+    static func summarizeScenes(
+        items: [(fingerprint: String, label: String, roomBreakdown: String)],
+        apiKey: String
+    ) async throws -> [String: String] {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw GeminiCopilotError.missingAPIKey }
+        guard !items.isEmpty else { return [:] }
+
+        let instructions = """
+        You summarize Lutron RadioRA 3 keypad scenes for a homeowner so they can immediately understand each button at a glance.
+        For each scene ID, write ONE crisp, natural sentence (maximum 14 words) describing the mood and which rooms are affected or left untouched.
+        Avoid jargon like "zone" or "preset". Mention notable details (e.g. "leaves bedrooms untouched", "dims hallways to 15%", "turns off entire home").
+        Return ONLY valid JSON: {"summaries": {"<fingerprint>": "<1-line summary>"}}.
+        """
+
+        let payloadLines = items.map { item in
+            "ID: \(item.fingerprint)\nLabel: \(item.label)\nTargets: \(item.roomBreakdown)"
+        }.joined(separator: "\n---\n")
+
+        let candidateModels = await discoverAvailableFlashModels(apiKey: key)
+        var lastErr: Error = GeminiCopilotError.invalidResponse("No Gemini models available")
+
+        for model in candidateModels {
+            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(key)") else {
+                continue
+            }
+            let reqBody: [String: Any] = [
+                "systemInstruction": ["parts": [["text": instructions]]],
+                "contents": [["role": "user", "parts": [["text": payloadLines]]]],
+                "generationConfig": [
+                    "responseMimeType": "application/json",
+                    "temperature": 0.2
+                ]
+            ]
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.timeoutInterval = 35
+            request.httpBody = try JSONSerialization.data(withJSONObject: reqBody)
+
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse else { continue }
+                guard (200...299).contains(http.statusCode) else {
+                    let errText = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+                    lastErr = GeminiCopilotError.httpError(http.statusCode, String(errText.prefix(200)))
+                    if http.statusCode == 404 || http.statusCode == 400 || http.statusCode == 503 { continue }
+                    throw lastErr
+                }
+                guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let candidates = json["candidates"] as? [[String: Any]],
+                      let content = candidates.first?["content"] as? [String: Any],
+                      let parts = content["parts"] as? [[String: Any]],
+                      let rawText = parts.first?["text"] as? String else {
+                    continue
+                }
+                let cleaned = rawText
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: "```json", with: "")
+                    .replacingOccurrences(of: "```", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let outData = cleaned.data(using: .utf8),
+                      let parsed = try JSONSerialization.jsonObject(with: outData) as? [String: Any],
+                      let map = parsed["summaries"] as? [String: String] else {
+                    continue
+                }
+                return map
+            } catch {
+                lastErr = error
+            }
+        }
+        throw lastErr
     }
 }

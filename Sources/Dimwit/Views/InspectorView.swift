@@ -165,6 +165,7 @@ private struct MediaPopoverButton: View {
 private struct ZoneInspectorView: View {
     @Environment(AppState.self) private var appState
     let zone: LutronZone
+    @State private var showWholeHomeControllers = false
 
     var body: some View {
         let _ = appState.mediaVersion
@@ -696,8 +697,11 @@ private struct ZoneInspectorView: View {
                     }
                 }
 
-                // Reverse Lookup: Every button across the apartment controlling this light
+                // Reverse Lookup: Split cleanly into Room Controls vs Whole-Home Scenes!
                 VStack(alignment: .leading, spacing: 8) {
+                    let localControllers = controllers.filter { !appState.isWholeHomeButton($0.button, slot: $0.slot) }
+                    let wholeHomeControllers = controllers.filter { appState.isWholeHomeButton($0.button, slot: $0.slot) }
+
                     HStack {
                         Text("Controlled By (\(controllers.count))")
                             .font(.headline)
@@ -716,77 +720,109 @@ private struct ZoneInspectorView: View {
                             return Dictionary(uniqueKeysWithValues: list.map { ("\($0.button.href)::\($0.slot.rawValue)", $0) })
                         }()
 
-                        ForEach(controllers) { ref in
-                            let peers = appState.linkedPeerButtons(for: ref.button.href, slot: ref.slot)
-                            let mismatch = mismatchesByButton["\(ref.button.href)::\(ref.slot.rawValue)"]
-                            Button {
-                                appState.selection = .keypad(ref.keypad.href)
-                                appState.selectedButtonHref = ref.button.href
-                                appState.selectedSlot = ref.slot
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "rectangle.grid.1x2.fill")
-                                        .foregroundStyle(.cyan)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 5) {
-                                            Text(ref.button.displayLabel)
-                                                .font(.callout.weight(.semibold))
-                                                .foregroundStyle(.primary)
-                                            if ref.slot == .secondary {
-                                                Text("2nd")
-                                                    .font(.caption2)
-                                                    .padding(.horizontal, 4)
-                                                    .background(Color.white.opacity(0.12), in: Capsule())
-                                            }
-                                            if !peers.isEmpty {
-                                                HStack(spacing: 2) {
-                                                    Image(systemName: "infinity")
-                                                    Text("\(peers.count + 1)")
-                                                }
-                                                .font(.caption2.weight(.semibold))
-                                                .padding(.horizontal, 5)
-                                                .padding(.vertical, 1)
-                                                .background(Color.purple.opacity(0.22), in: Capsule())
-                                                .foregroundStyle(.purple)
-                                            }
-                                        }
-                                        Text("\(appState.roomName(for: ref.keypad)) · \(appState.displayName(for: ref.keypad))")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    VStack(alignment: .trailing, spacing: 1) {
-                                        if let mismatch, let group {
-                                            let vals = group.zoneHrefs.map { mismatch.currentByZone[$0] ?? "—" }.joined(separator: " / ")
-                                            Text(vals)
-                                                .font(.caption.bold().monospacedDigit())
-                                                .foregroundStyle(.orange)
-                                            Text("mismatch")
-                                                .font(.caption2)
-                                                .foregroundStyle(.orange.opacity(0.85))
-                                        } else {
-                                            Text(ref.assignment.summaryValue)
-                                                .font(.callout.bold().monospacedDigit())
-                                                .foregroundStyle(.amberAccent)
-                                            if ref.assignment.kind == .dimmed {
-                                                Text("\(ref.assignment.fadeTime)s fade")
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                        }
+                        if !localControllers.isEmpty {
+                            Text("ROOM & LOCAL CONTROLS")
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.secondary)
+                            ForEach(localControllers) { ref in
+                                controllerRow(ref, mismatch: mismatchesByButton["\(ref.button.href)::\(ref.slot.rawValue)"], group: group)
+                            }
+                        }
+
+                        if !wholeHomeControllers.isEmpty {
+                            DisclosureGroup(isExpanded: $showWholeHomeControllers) {
+                                VStack(spacing: 6) {
+                                    ForEach(wholeHomeControllers) { ref in
+                                        controllerRow(ref, mismatch: mismatchesByButton["\(ref.button.href)::\(ref.slot.rawValue)"], group: group)
                                     }
                                 }
-                                .padding(9)
-                                .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(mismatch != nil ? Color.orange.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 1))
+                                .padding(.top, 6)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "house.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                    Text("Whole-Home Scenes (\(wholeHomeControllers.count))")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                }
                             }
-                            .buttonStyle(.plain)
+                            .padding(9)
+                            .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.07), lineWidth: 1))
                         }
                     }
                 }
             }
             .padding(14)
         }
+    }
+
+    @ViewBuilder
+    private func controllerRow(_ ref: ControllingButtonRef, mismatch: LinkedLightButtonMismatch?, group: LinkedLightGroup?) -> some View {
+        let peers = appState.linkedPeerButtons(for: ref.button.href, slot: ref.slot)
+        Button {
+            appState.selection = .keypad(ref.keypad.href)
+            appState.selectedButtonHref = ref.button.href
+            appState.selectedSlot = ref.slot
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "rectangle.grid.1x2.fill")
+                    .foregroundStyle(.cyan)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(ref.button.displayLabel)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        if ref.slot == .secondary {
+                            Text("2nd")
+                                .font(.caption2)
+                                .padding(.horizontal, 4)
+                                .background(Color.white.opacity(0.12), in: Capsule())
+                        }
+                        if !peers.isEmpty {
+                            HStack(spacing: 2) {
+                                Image(systemName: "infinity")
+                                Text("\(peers.count + 1)")
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.purple.opacity(0.22), in: Capsule())
+                            .foregroundStyle(.purple)
+                        }
+                    }
+                    Text("\(appState.roomName(for: ref.keypad)) · \(appState.displayName(for: ref.keypad))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 1) {
+                    if let mismatch, let group {
+                        let vals = group.zoneHrefs.map { mismatch.currentByZone[$0] ?? "—" }.joined(separator: " / ")
+                        Text(vals)
+                            .font(.caption.bold().monospacedDigit())
+                            .foregroundStyle(.orange)
+                        Text("mismatch")
+                            .font(.caption2)
+                            .foregroundStyle(.orange.opacity(0.85))
+                    } else {
+                        Text(ref.assignment.summaryValue)
+                            .font(.callout.bold().monospacedDigit())
+                            .foregroundStyle(.amberAccent)
+                        if ref.assignment.kind == .dimmed {
+                            Text("\(ref.assignment.fadeTime)s fade")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .padding(9)
+            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(mismatch != nil ? Color.orange.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -1955,6 +1991,25 @@ private struct SelectedButtonDirectEditor: View {
                                     EngravingEditorView(keypad: keypad, button: button) {
                                         showEngravingEditor = false
                                     }
+                                }
+
+                                // Crisp 1-line plain-English summary (AI-cached or instant room summary)
+                                let liveAssigns = appState.presetHref(for: button, slot: activeSlot).flatMap { appState.assignmentsByPreset[$0] } ?? []
+                                if !liveAssigns.isEmpty {
+                                    let isAI = appState.hasCachedAISummary(for: liveAssigns)
+                                    HStack(alignment: .top, spacing: 4) {
+                                        if isAI {
+                                            Image(systemName: "sparkles")
+                                                .font(.system(size: 9))
+                                                .foregroundStyle(.purple)
+                                                .padding(.top, 2)
+                                        }
+                                        Text(appState.sceneSummary(for: liveAssigns))
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .padding(.top, 2)
                                 }
                             }
 

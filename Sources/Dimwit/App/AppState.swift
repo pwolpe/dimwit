@@ -258,6 +258,7 @@ final class AppState {
     var photoMapperSession: PhotoMapperSession?
     var showDriftSheet: Bool = false
     var showAssistantSheet: Bool = false
+    var isGeneratingSceneSummaries: Bool = false
     var showPhantomKeypads: Bool = false
     var searchText: String = ""
     var mediaVersion: Int = 0              // Incremented on image upload/delete to refresh views immediately
@@ -823,14 +824,8 @@ final class AppState {
     /// Map of zoneHref -> target label (e.g. "36%" or "On") currently highlighted by active selection.
     var highlightedZones: [String: String] {
         switch selection {
-        case .none:
+        case .none, .area:
             return [:]
-        case .area(let roomId):
-            var map: [String: String] = [:]
-            for z in zones where self.roomId(for: z) == roomId {
-                map[z.href] = "\(zoneLevels[z.href] ?? 0)%"
-            }
-            return map
         case .zone(let zHref):
             var map: [String: String] = [:]
             if let grp = linkedLightGroup(for: zHref) {
@@ -852,18 +847,11 @@ final class AppState {
                     }
                 }
             } else {
-                // Highlight every zone controlled by any button on this keypad
-                for btn in kp.buttons {
-                    for pHref in [btn.primaryPresetHref, btn.secondaryPresetHref].compactMap({ $0 }) {
-                        for a in assignmentsByPreset[pHref] ?? [] {
-                            if map[a.zoneHref] == nil {
-                                map[a.zoneHref] = a.summaryValue
-                            }
-                        }
+                // Only highlight directly wired local load(s) when a wallbox is selected without a specific button
+                for sib in wallboxSiblings(for: kp) {
+                    for lz in sib.localZoneHrefs {
+                        map[lz] = "\(zoneLevels[lz] ?? 0)%"
                     }
-                }
-                for lz in kp.localZoneHrefs where map[lz] == nil {
-                    map[lz] = "Local"
                 }
             }
             return map
@@ -877,13 +865,11 @@ final class AppState {
         }
     }
 
-    /// Set of keypad device hrefs highlighted by the current selection (e.g. clicking a light or shared class).
+    /// Set of keypad device hrefs highlighted by the current selection (calm: physical controls + direct links, no whole-home noise).
     var highlightedKeypads: Set<String> {
         switch selection {
-        case .none:
+        case .none, .area:
             return []
-        case .area(let roomId):
-            return Set(primaryKeypads.filter { self.roomId(for: $0) == roomId }.map(\.href))
         case .keypad(let devHref):
             var set: Set<String> = [devHref]
             if let group = mirrorGroup(for: devHref) {
@@ -899,9 +885,16 @@ final class AppState {
             }
             return set
         case .zone(let zHref):
-            var set = Set((controllersByZone[zHref] ?? []).map(\.keypad.href))
-            for kp in keypads where kp.localZoneHrefs.contains(zHref) {
-                set.insert(kp.href)
+            // Only highlight physical hardwired dimmers & 3-way companions — keypad scenes live cleanly in the Inspector!
+            let memberHrefs = linkedLightGroup(for: zHref)?.zoneHrefs ?? [zHref]
+            var set = Set<String>()
+            for zh in memberHrefs {
+                for ctrl in allWallControls where ctrl.localZoneHrefs.contains(zh) {
+                    set.insert(ctrl.href)
+                }
+                for comp in wiredCompanions(forZone: zh) {
+                    set.insert(comp.anchor.href)
+                }
             }
             return set
         case .behavior(let behId):
@@ -4371,7 +4364,7 @@ final class AppState {
             linkLine = "Linked with \(siblingNames) → controlled together as \"\(grp.name)\""
         }
 
-        // 3. Wireless keypad buttons + motion sensors controlling this light
+        // 3. Wireless keypad buttons + motion sensors (split cleanly into Local Room vs Whole-Home, whisper-only on hover!)
         let buttonRefs = controllersByZone[zoneHref] ?? []
         let sensors = allWallControls.filter { kp in
             guard kp.isOccupancySensor else { return false }
@@ -4380,25 +4373,18 @@ final class AppState {
             return occHits || unoccHits
         }
 
-        var wirelessPairs: [(String, String)] = []
-        var seenWireless: Set<String> = []
-        for ref in buttonRefs {
-            if seenWireless.insert(ref.keypad.href).inserted {
-                wirelessPairs.append((ref.keypad.href, zoneHref))
-            }
-        }
-        for s in sensors {
-            if seenWireless.insert(s.href).inserted {
-                wirelessPairs.append((s.href, zoneHref))
-            }
-        }
+        let localRefs = buttonRefs.filter { !isWholeHomeButton($0.button, slot: $0.slot) }
+        let wholeHomeRefs = buttonRefs.filter { isWholeHomeButton($0.button, slot: $0.slot) }
 
         var wirelessParts: [String] = []
-        if !buttonRefs.isEmpty {
-            let uniqueKeypads = Set(buttonRefs.map(\.keypad.href)).count
-            let sample = buttonRefs.prefix(3).map { "\(roomName(for: $0.keypad)) · \($0.button.displayLabel)" }.joined(separator: ", ")
-            let more = buttonRefs.count > 3 ? " +\(buttonRefs.count - 3) more" : ""
-            wirelessParts.append("\(buttonRefs.count) button\(buttonRefs.count == 1 ? "" : "s") across \(uniqueKeypads) keypad\(uniqueKeypads == 1 ? "" : "s") (\(sample)\(more))")
+        if !localRefs.isEmpty {
+            let uniqueKeypads = Set(localRefs.map(\.keypad.href)).count
+            let sample = localRefs.prefix(3).map { "\($0.button.displayLabel)" }.joined(separator: ", ")
+            let more = localRefs.count > 3 ? " +\(localRefs.count - 3)" : ""
+            wirelessParts.append("\(localRefs.count) room button\(localRefs.count == 1 ? "" : "s") on \(uniqueKeypads) keypad\(uniqueKeypads == 1 ? "" : "s") (\(sample)\(more))")
+        }
+        if !wholeHomeRefs.isEmpty {
+            wirelessParts.append("+\(wholeHomeRefs.count) whole-home scene\(wholeHomeRefs.count == 1 ? "" : "s")")
         }
         if !sensors.isEmpty {
             let sNames = sensors.map { "\(roomName(for: $0)) Motion Sensor" }.joined(separator: ", ")
@@ -4406,9 +4392,10 @@ final class AppState {
         }
         let wirelessLine = wirelessParts.isEmpty ? "Not assigned to any keypad scene buttons" : wirelessParts.joined(separator: " · ")
 
+        // Whisper mode: highlight only this circuit + linked partner + physical hardwired control(s) (ZERO wireless spiderwebs!)
         var hiZones: Set<String> = [zoneHref]
         for sib in siblingZoneHrefs { hiZones.insert(sib) }
-        let hiKeypads: Set<String> = Set(hardwiredPairs.map(\.0)).union(wirelessPairs.map(\.0))
+        let hiKeypads: Set<String> = Set(hardwiredPairs.map(\.0))
 
         return HoverXRaySummary(
             entityKey: zoneHref,
@@ -4420,7 +4407,7 @@ final class AppState {
             linkLine: linkLine,
             wirelessLine: wirelessLine,
             hardwiredPairs: hardwiredPairs,
-            wirelessPairs: wirelessPairs,
+            wirelessPairs: [],
             linkedZoneHrefs: linkedGroup?.zoneHrefs ?? [],
             linkedKeypadHrefs: [],
             buttonPeerKeypadHrefs: [],
@@ -4544,7 +4531,7 @@ final class AppState {
         let linkLine = linkParts.isEmpty ? nil : linkParts.joined(separator: " · ")
 
         // 3. Wireless controls / scenes
-        var wirelessPairs: [(String, String)] = []
+        let wirelessPairs: [(String, String)] = []
         var controlledZones: Set<String> = []
         let wirelessLine: String?
 
@@ -4552,20 +4539,20 @@ final class AppState {
             let occList = kp.occupiedPresetHref.flatMap { assignmentsByPreset[$0] } ?? []
             let unoccList = kp.unoccupiedPresetHref.flatMap { assignmentsByPreset[$0] } ?? []
             for a in occList + unoccList {
-                if controlledZones.insert(a.zoneHref).inserted {
-                    wirelessPairs.append((kp.href, a.zoneHref))
-                }
+                controlledZones.insert(a.zoneHref)
             }
             let zNames = controlledZones.compactMap { zoneByHref[$0]?.name }.sorted().prefix(3).joined(separator: ", ")
             wirelessLine = controlledZones.isEmpty
                 ? "No lights assigned to motion presets"
                 : "Controls \(controlledZones.count) light\(controlledZones.count == 1 ? "" : "s") (\(zNames))"
         } else if kp.isPrimaryKeypad {
+            var affectedRooms = Set<String>()
             for btn in kp.buttons {
                 for pHref in [btn.primaryPresetHref, btn.secondaryPresetHref].compactMap({ $0 }) {
                     for a in assignmentsByPreset[pHref] ?? [] {
-                        if controlledZones.insert(a.zoneHref).inserted {
-                            wirelessPairs.append((kp.href, a.zoneHref))
+                        controlledZones.insert(a.zoneHref)
+                        if let z = zoneByHref[a.zoneHref] {
+                            affectedRooms.insert(roomName(for: z))
                         }
                     }
                 }
@@ -4574,31 +4561,27 @@ final class AppState {
             if controlledZones.isEmpty {
                 wirelessLine = "No lights programmed on buttons yet"
             } else {
-                wirelessLine = "Controls \(controlledZones.count) light\(controlledZones.count == 1 ? "" : "s") across \(kp.programmedButtons.count) button\(kp.programmedButtons.count == 1 ? "" : "s") (\(btnLabels))"
+                wirelessLine = "Controls \(affectedRooms.count) room\(affectedRooms.count == 1 ? "" : "s") (\(controlledZones.count) lights) across \(kp.programmedButtons.count) button\(kp.programmedButtons.count == 1 ? "" : "s") (\(btnLabels))"
             }
         } else {
-            // Standalone hardwired dimmer: show which keypads also wirelessly control its local load!
             var remoteControllers: Set<String> = []
             for lz in kp.localZoneHrefs {
-                for ref in controllersByZone[lz] ?? [] where ref.keypad.href != kp.href {
-                    if remoteControllers.insert(ref.keypad.href).inserted {
-                        wirelessPairs.append((ref.keypad.href, lz))
-                    }
+                for ref in controllersByZone[lz] ?? [] where ref.keypad.href != kp.href && !isWholeHomeButton(ref.button, slot: ref.slot) {
+                    remoteControllers.insert(ref.keypad.href)
                 }
             }
             if remoteControllers.isEmpty {
-                wirelessLine = "Controlled locally at this dimmer (not in any keypad scenes)"
+                wirelessLine = "Controlled locally at this dimmer"
             } else {
                 let kpNames = remoteControllers.compactMap { keypadByHref[$0] }.prefix(3).map { "\(roomName(for: $0)) · \(displayName(for: $0))" }.joined(separator: ", ")
-                wirelessLine = "Also triggered wirelessly by \(remoteControllers.count) keypad\(remoteControllers.count == 1 ? "" : "s") (\(kpNames))"
+                wirelessLine = "Also controlled by \(remoteControllers.count) room keypad\(remoteControllers.count == 1 ? "" : "s") (\(kpNames))"
             }
         }
 
-        let hiZones = controlledZones.union(kp.localZoneHrefs).union(linkedZoneHrefs)
+        // Whisper mode: only highlight physical local loads & linked keypad twins on hover (zero 45-beam explosions!)
+        let hiZones = Set(hardwiredPairs.map(\.1)).union(linkedZoneHrefs)
         var hiKeypads: Set<String> = [kp.href]
         for h in linkedKeypadHrefs { hiKeypads.insert(h) }
-        for h in buttonPeerSet { hiKeypads.insert(h) }
-        for pair in wirelessPairs { hiKeypads.insert(pair.0) }
 
         return HoverXRaySummary(
             entityKey: kp.href,
@@ -4617,5 +4600,158 @@ final class AppState {
             highlightedZones: hiZones,
             highlightedKeypads: hiKeypads
         )
+    }
+
+    // MARK: - Circuit Centroids, Whole-Home Classification & Cached AI Scene Summaries
+
+    /// Single representative point for a multi-fixture circuit so wires & labels never duplicate N times.
+    func circuitAnchorPoint(for zoneHref: String, nearestTo origin: CGPoint? = nil) -> CGPoint? {
+        let list = fixtures(for: zoneHref)
+        guard !list.isEmpty else { return nil }
+        if list.count == 1 { return list[0].midpoint }
+        if let origin {
+            return list.min(by: {
+                hypot($0.midpoint.x - origin.x, $0.midpoint.y - origin.y) <
+                hypot($1.midpoint.x - origin.x, $1.midpoint.y - origin.y)
+            })?.midpoint
+        }
+        let cx = list.map(\.midpoint.x).reduce(0, +) / CGFloat(list.count)
+        let cy = list.map(\.midpoint.y).reduce(0, +) / CGFloat(list.count)
+        return CGPoint(x: cx, y: cy)
+    }
+
+    /// Picks exactly ONE fixture dot per circuit to carry the pill label (closest to centroid).
+    func primaryLabelFixtureId(for zoneHref: String) -> UUID? {
+        let list = fixtures(for: zoneHref)
+        guard !list.isEmpty else { return nil }
+        if list.count == 1 { return list[0].id }
+        let cx = list.map(\.midpoint.x).reduce(0, +) / CGFloat(list.count)
+        let cy = list.map(\.midpoint.y).reduce(0, +) / CGFloat(list.count)
+        return list.min(by: {
+            hypot($0.midpoint.x - cx, $0.midpoint.y - cy) <
+            hypot($1.midpoint.x - cx, $1.midpoint.y - cy)
+        })?.id
+    }
+
+    /// Classifies a button as a "Whole-Home / Multi-Room Scene" (3+ rooms or 8+ lights) so it can be cleanly separated from local room controls.
+    func isWholeHomeButton(_ button: LutronButton, slot: PresetSlot = .primary) -> Bool {
+        guard let pHref = presetHref(for: button, slot: slot),
+              let assigns = assignmentsByPreset[pHref], !assigns.isEmpty else { return false }
+        return isWholeHomeAssignments(assigns)
+    }
+
+    func isWholeHomeAssignments(_ assigns: [PresetAssignment]) -> Bool {
+        if assigns.count >= 8 { return true }
+        let rooms = Set(assigns.compactMap { zoneByHref[$0.zoneHref] }.map { roomId(for: $0) })
+        return rooms.count >= 3
+    }
+
+    /// Deterministic fingerprint of a button's light assignments so cached AI summaries auto-invalidate on edits
+    /// and identical mirrored/linked buttons share a single cached summary!
+    func sceneFingerprint(for assignments: [PresetAssignment]) -> String {
+        guard !assignments.isEmpty else { return "" }
+        let sorted = assignments.sorted { $0.zoneHref < $1.zoneHref }
+        return sorted.map { a in
+            let v = a.kind == .dimmed ? "\(a.level ?? 0)" : ((a.switchedOn ?? false) ? "ON" : "OFF")
+            return "\(a.zoneHref)=\(v)"
+        }.joined(separator: ";")
+    }
+
+    /// Returns cached Gemini 1-line summary if available, or an instant crisp room-level summary fallback.
+    func sceneSummary(for assignments: [PresetAssignment]) -> String {
+        guard !assignments.isEmpty else { return "No lights assigned yet." }
+        let fp = sceneFingerprint(for: assignments)
+        if let cached = userStore.aiSceneSummaries[fp], !cached.isEmpty {
+            return cached
+        }
+        return deterministicRoomSummary(for: assignments)
+    }
+
+    func hasCachedAISummary(for assignments: [PresetAssignment]) -> Bool {
+        let fp = sceneFingerprint(for: assignments)
+        guard !fp.isEmpty else { return false }
+        return userStore.aiSceneSummaries[fp] != nil
+    }
+
+    func deterministicRoomSummary(for assignments: [PresetAssignment]) -> String {
+        guard !assignments.isEmpty else { return "Empty scene" }
+        var byRoom: [String: [PresetAssignment]] = [:]
+        for a in assignments {
+            guard let z = zoneByHref[a.zoneHref] else { continue }
+            byRoom[roomName(for: z), default: []].append(a)
+        }
+        let roomNames = byRoom.keys.sorted()
+        let lit = assignments.filter { ($0.kind == .dimmed && ($0.level ?? 0) > 0) || ($0.kind == .switched && ($0.switchedOn ?? false)) }
+        if lit.isEmpty {
+            if roomNames.count <= 3 {
+                return "Turns off \(roomNames.joined(separator: ", "))."
+            }
+            return "Turns off \(roomNames.count) rooms (\(roomNames.prefix(3).joined(separator: ", ")) +\(roomNames.count - 3) more)."
+        }
+        let levels: [Int] = lit.map { a in
+            a.kind == .dimmed ? (a.level ?? 0) : 100
+        }
+        let avg = Int((Double(levels.reduce(0, +)) / Double(max(1, levels.count))).rounded())
+        let offCount = assignments.count - lit.count
+        let roomPhrase = roomNames.count <= 2
+            ? roomNames.joined(separator: " & ")
+            : "\(roomNames.count) rooms"
+        if offCount == 0 {
+            return "\(roomPhrase): \(lit.count) light\(lit.count == 1 ? "" : "s") on (avg \(avg)%)."
+        }
+        return "\(roomPhrase): \(lit.count) on (avg \(avg)%), \(offCount) off."
+    }
+
+    /// Batched Gemini Flash generation for crisp 1-line plain-English summaries of every multi-light keypad scene.
+    func generateAISceneSummaries(force: Bool = false) async {
+        let apiKey = GeminiCopilotService.loadAPIKey()
+        guard !apiKey.isEmpty else { return }
+        guard !isGeneratingSceneSummaries else { return }
+
+        var pending: [(fingerprint: String, label: String, roomBreakdown: String)] = []
+        var seenFP = Set<String>()
+
+        for kp in primaryKeypads {
+            for btn in kp.programmedButtons {
+                guard let pHref = btn.primaryPresetHref,
+                      let assigns = assignmentsByPreset[pHref],
+                      assigns.count >= 2 else { continue }
+                let fp = sceneFingerprint(for: assigns)
+                guard !fp.isEmpty, seenFP.insert(fp).inserted else { continue }
+                if !force, userStore.aiSceneSummaries[fp] != nil { continue }
+
+                var byRoom: [String: [String]] = [:]
+                for a in assigns {
+                    guard let z = zoneByHref[a.zoneHref] else { continue }
+                    byRoom[roomName(for: z), default: []].append("\(z.name)=\(a.summaryValue)")
+                }
+                let breakdown = byRoom.keys.sorted().map { r in
+                    "\(r) [\(byRoom[r]!.joined(separator: ", "))]"
+                }.joined(separator: "; ")
+
+                let label = "\(roomName(for: kp)) · \(displayName(for: kp)) · \(btn.displayLabel)"
+                pending.append((fingerprint: fp, label: label, roomBreakdown: breakdown))
+            }
+        }
+
+        guard !pending.isEmpty else { return }
+        isGeneratingSceneSummaries = true
+        defer { isGeneratingSceneSummaries = false }
+
+        do {
+            // Chunk in batches of 20 so responses stay super fast & crisp
+            for start in stride(from: 0, to: pending.count, by: 20) {
+                let batch = Array(pending[start..<min(pending.count, start + 20)])
+                let result = try await GeminiCopilotService.summarizeScenes(items: batch, apiKey: apiKey)
+                for (fp, summary) in result where !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    userStore.aiSceneSummaries[fp] = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+            saveUserStore()
+            statusBanner = "Updated AI scene summaries"
+            clearStatusBannerSoon()
+        } catch {
+            lastError = error.localizedDescription
+        }
     }
 }

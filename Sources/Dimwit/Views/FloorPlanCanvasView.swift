@@ -45,6 +45,28 @@ struct FloorPlanCanvasView: View {
             }()
             let previewMap = appState.previewButtonTargets
             let isPreviewingButton = previewMap != nil
+            let activeSceneTargets: [String: Int]? = {
+                if let pMap = previewMap { return pMap }
+                guard hoverSummary == nil, appState.paintingSession == nil else { return nil }
+                switch appState.selection {
+                case .keypad(let kh):
+                    guard let btnHref = appState.selectedButtonHref,
+                          let btn = appState.buttonByHref[btnHref],
+                          btn.deviceHref == kh,
+                          let pHref = appState.presetHref(for: btn, slot: appState.selectedSlot),
+                          let assigns = appState.assignmentsByPreset[pHref], !assigns.isEmpty else { return nil }
+                    var m: [String: Int] = [:]
+                    for a in assigns { m[a.zoneHref] = a.kind == .dimmed ? (a.level ?? 0) : ((a.switchedOn ?? false) ? 100 : 0) }
+                    return m
+                case .behavior(let bid):
+                    guard let beh = appState.behaviorById[bid], !beh.targets.isEmpty else { return nil }
+                    var m: [String: Int] = [:]
+                    for t in beh.targets { m[t.zoneHref] = t.kind == .dimmed ? t.level : (t.switchedOn ? 100 : 0) }
+                    return m
+                default:
+                    return nil
+                }
+            }()
 
             ZStack {
                 Color(red: 0.085, green: 0.095, blue: 0.115)
@@ -53,7 +75,7 @@ struct FloorPlanCanvasView: View {
                 // 1. Hardware-accelerated SwiftUI Canvas for architecture, circuits, links & live Hover X-Ray
                 Canvas { ctx, _ in
                     drawGrid(in: &ctx, t: transform)
-                    drawRooms(in: &ctx, t: transform)
+                    drawRooms(in: &ctx, t: transform, sceneTargets: activeSceneTargets)
                     drawFixtures(in: &ctx, t: transform)
                     drawWalls(in: &ctx, t: transform)
                     if showLabels {
@@ -66,13 +88,10 @@ struct FloorPlanCanvasView: View {
                     drawMirrorBridges(in: &ctx, t: transform)
                     drawLinkedLightBridges(in: &ctx, t: transform)
                     drawSharedSceneArcs(in: &ctx, t: transform)
-                    if let pMap = previewMap {
-                        drawButtonPreviewBeams(previewTargets: pMap, in: &ctx, t: transform)
-                    } else if let xray = hoverSummary {
+                    if let xray = hoverSummary {
                         drawHoverXRay(xray, in: &ctx, t: transform)
-                    } else {
+                    } else if activeSceneTargets == nil {
                         drawSelectionHardwiredWires(in: &ctx, t: transform)
-                        drawConnectionBeams(in: &ctx, t: transform)
                     }
                     if let snap = activeDragSnap ?? placementHoverSnap {
                         let isPlacingLight: Bool = {
@@ -172,6 +191,7 @@ struct FloorPlanCanvasView: View {
                     let isLightLinkCandidate = lightLinkCandidates.contains(zone.href)
 
                     let primaryHref = appState.primaryZoneHref(for: zone.href)
+                    let primaryLabelId = appState.primaryLabelFixtureId(for: zone.href)
                     // On the floor plan, show this specific physical fixture's own name (e.g. Dining Pendant)
                     let displayLabel = zone.name
 
@@ -199,7 +219,14 @@ struct FloorPlanCanvasView: View {
                                 guard let pLvl = pMap[zone.href] else { return nil }
                                 return pLvl > 0 ? (zone.isSwitched ? "On" : "\(pLvl)%") : "Off"
                             }
-                            if isXRayHighlighted { return "\(displayLevel)%" }
+                            // When hovering something, suppress unrelated selection pills so only the hovered circuit whispers!
+                            if hoverSummary != nil {
+                                return isXRayHighlighted ? (zone.isSwitched ? (displayLevel > 0 ? "On" : "Off") : "\(displayLevel)%") : nil
+                            }
+                            // For large whole-home scenes when zoomed out, room tint carries the message without 18 overlapping pills!
+                            if let st = activeSceneTargets, st.count >= 8 && zoom < 1.45 {
+                                return nil
+                            }
                             return appState.highlightedZones[zone.href]
                         }()
 
@@ -220,7 +247,7 @@ struct FloorPlanCanvasView: View {
                             level: displayLevel,
                             isSelected: isPainting
                                 ? (paintSession?.focusedZoneHref.map { appState.primaryZoneHref(for: $0) } == primaryHref)
-                                : (appState.selection == .zone(primaryHref) || appState.isLocatingZone(primaryHref)),
+                                : (hoverSummary == nil && (appState.selection == .zone(primaryHref) || appState.isLocatingZone(primaryHref))),
                             isLinkedLight: isLinkedLight,
                             isLinkCandidate: isLightLinkCandidate,
                             isPaintingMode: isPainting || isPreviewingButton,
@@ -230,7 +257,8 @@ struct FloorPlanCanvasView: View {
                             isHovered: hoveredZoneHref == zone.href,
                             isDraggable: isLayoutUnlocked,
                             isZoomedIn: zoom >= 1.45,
-                            showAlwaysLabel: isInFocusedRoom && zoom >= 1.45,
+                            showAlwaysLabel: isInFocusedRoom && zoom >= 1.45 && hoverSummary == nil,
+                            isPrimaryLabelDot: fx.id == primaryLabelId,
                             onSelect: {
                                 if let src = appState.lightLinkPickSourceHref, isLightLinkCandidate {
                                     appState.linkLights(sourceHref: src, partnerHref: zone.href)
@@ -298,7 +326,7 @@ struct FloorPlanCanvasView: View {
                         return false
                     }()
                     let isXRayHit = gangDevs.contains { hoverSummary?.highlightedKeypads.contains($0.href) ?? false }
-                    let isGangHighlighted = gangDevs.contains { appState.highlightedKeypads.contains($0.href) } || isXRayHit
+                    let isGangHighlighted = (hoverSummary == nil && gangDevs.contains { appState.highlightedKeypads.contains($0.href) }) || isXRayHit
                     let isGangPulsing = gangDevs.contains {
                         appState.lastPressedKeypadHref == $0.href || appState.isLocatingDevice($0.href)
                     } || isMirrorCandidate
@@ -1076,7 +1104,7 @@ struct FloorPlanCanvasView: View {
         ctx.stroke(path, with: .color(Color.white.opacity(0.045)), lineWidth: 0.75)
     }
 
-    private func drawRooms(in ctx: inout GraphicsContext, t: PlanTransform) {
+    private func drawRooms(in ctx: inout GraphicsContext, t: PlanTransform, sceneTargets: [String: Int]? = nil) {
         let selectedRoomId: String? = {
             if let pm = appState.photoMapperSession,
                let wbId = pm.currentItem?.selectedWallboxId,
@@ -1088,6 +1116,25 @@ struct FloorPlanCanvasView: View {
             return nil
         }()
 
+        // Precompute per-floor-plan-room scene blast radius when previewing/selecting a button or linked button
+        var roomSceneAvg: [String: (affectedCount: Int, avgLevel: Int, anyOn: Bool)] = [:]
+        if let targets = sceneTargets, !targets.isEmpty {
+            for room in appState.apartment.rooms {
+                let linkedIds = Set(appState.userStore.floorPlanRoomLinks[room.id] ?? [])
+                guard !linkedIds.isEmpty else { continue }
+                let roomTargetLevels = targets.compactMap { (zh, lvl) -> Int? in
+                    guard let z = appState.zoneByHref[zh] else { return nil }
+                    return linkedIds.contains(appState.roomId(for: z)) ? lvl : nil
+                }
+                if !roomTargetLevels.isEmpty {
+                    let anyOn = roomTargetLevels.contains { $0 > 0 }
+                    let lit = roomTargetLevels.filter { $0 > 0 }
+                    let avg = lit.isEmpty ? 0 : Int((Double(lit.reduce(0, +)) / Double(lit.count)).rounded())
+                    roomSceneAvg[room.id] = (roomTargetLevels.count, avg, anyOn)
+                }
+            }
+        }
+
         for room in appState.apartment.rooms {
             let pts = room.cgPolygon.map { t.toScreen($0) }
             guard pts.count >= 3 else { continue }
@@ -1097,6 +1144,25 @@ struct FloorPlanCanvasView: View {
             path.closeSubpath()
 
             ctx.fill(path, with: .color(roomFillColor(room.category)))
+
+            if let targets = sceneTargets, !targets.isEmpty {
+                // Clean Room-Level Blast Radius tinting (zero spiderweb lines!)
+                if let stats = roomSceneAvg[room.id] {
+                    if stats.anyOn {
+                        let alpha = 0.10 + (Double(stats.avgLevel) / 100.0) * 0.22
+                        ctx.fill(path, with: .color(Color.amberAccent.opacity(alpha)))
+                        ctx.stroke(path, with: .color(Color.amberAccent.opacity(0.72)), lineWidth: 1.8)
+                    } else {
+                        ctx.fill(path, with: .color(Color.cyan.opacity(0.10)))
+                        ctx.stroke(path, with: .color(Color.cyan.opacity(0.55)), style: StrokeStyle(lineWidth: 1.4, dash: [4, 3]))
+                    }
+                } else {
+                    // Untouched room dims quietly so blast radius pops in 0.2s!
+                    ctx.fill(path, with: .color(Color(red: 0.045, green: 0.052, blue: 0.068).opacity(0.52)))
+                    ctx.stroke(path, with: .color(Color.white.opacity(0.05)), lineWidth: 0.5)
+                }
+                continue
+            }
 
             // Living blueprint glow: softly illuminate rooms based on real-time RA3 brightness & occupancy!
             let live = appState.roomLiveBrightness(forFloorPlanRoom: room.id)
@@ -1326,35 +1392,34 @@ struct FloorPlanCanvasView: View {
             }
         }
 
-        // 3. Physical hardwired electrical wires (solid glowing green + ⚡ midpoint badge!)
+        // 3. Physical hardwired electrical wires (ONE clean wire per circuit -> nearest fixture dot + ⚡ badge!)
         for pair in xray.hardwiredPairs {
-            guard let devPin = appState.userStore.keypadPins[pair.deviceHref] else { continue }
+            guard let devPin = appState.userStore.keypadPins[pair.deviceHref],
+                  let anchorPlan = appState.circuitAnchorPoint(for: pair.zoneHref, nearestTo: devPin.point) else { continue }
             let srcPt = t.toScreen(devPin.point)
-            for fx in appState.fixtures(for: pair.zoneHref) {
-                let dstPt = t.toScreen(fx.midpoint)
-                var wire = Path()
-                wire.move(to: srcPt)
-                wire.addLine(to: dstPt)
+            let dstPt = t.toScreen(anchorPlan)
+            var wire = Path()
+            wire.move(to: srcPt)
+            wire.addLine(to: dstPt)
 
-                let glowAlpha = pair.isPrimary ? 0.34 : 0.16
-                let lineAlpha = pair.isPrimary ? 0.96 : 0.55
-                let width: CGFloat = pair.isPrimary ? 2.4 : 1.5
-                ctx.stroke(wire, with: .color(Color.green.opacity(glowAlpha)), style: StrokeStyle(lineWidth: width + 4.5, lineCap: .round))
-                ctx.stroke(wire, with: .color(Color.green.opacity(lineAlpha)), style: StrokeStyle(lineWidth: width, lineCap: .round))
+            let glowAlpha = pair.isPrimary ? 0.34 : 0.16
+            let lineAlpha = pair.isPrimary ? 0.96 : 0.55
+            let width: CGFloat = pair.isPrimary ? 2.4 : 1.5
+            ctx.stroke(wire, with: .color(Color.green.opacity(glowAlpha)), style: StrokeStyle(lineWidth: width + 4.5, lineCap: .round))
+            ctx.stroke(wire, with: .color(Color.green.opacity(lineAlpha)), style: StrokeStyle(lineWidth: width, lineCap: .round))
 
-                if pair.isPrimary && hypot(dstPt.x - srcPt.x, dstPt.y - srcPt.y) > 26 {
-                    let mid = CGPoint(x: (srcPt.x + dstPt.x) / 2, y: (srcPt.y + dstPt.y) / 2)
-                    let badge = CGRect(x: mid.x - 9, y: mid.y - 9, width: 18, height: 18)
-                    ctx.fill(Path(ellipseIn: badge), with: .color(Color.black.opacity(0.88)))
-                    ctx.stroke(Path(ellipseIn: badge), with: .color(Color.green.opacity(0.95)), lineWidth: 1.2)
-                    let bolt = ctx.resolve(Text("⚡").font(.system(size: 9.5)))
-                    ctx.draw(bolt, at: mid, anchor: .center)
-                }
+            if pair.isPrimary && hypot(dstPt.x - srcPt.x, dstPt.y - srcPt.y) > 26 {
+                let mid = CGPoint(x: (srcPt.x + dstPt.x) / 2, y: (srcPt.y + dstPt.y) / 2)
+                let badge = CGRect(x: mid.x - 9, y: mid.y - 9, width: 18, height: 18)
+                ctx.fill(Path(ellipseIn: badge), with: .color(Color.black.opacity(0.88)))
+                ctx.stroke(Path(ellipseIn: badge), with: .color(Color.green.opacity(0.95)), lineWidth: 1.2)
+                let bolt = ctx.resolve(Text("⚡").font(.system(size: 9.5)))
+                ctx.draw(bolt, at: mid, anchor: .center)
             }
         }
     }
 
-    /// Always show the green hardwired wire for the currently selected light or dimmer/hybrid keypad.
+    /// Always show ONE clean green hardwired wire per circuit for the currently selected light or dimmer/hybrid keypad.
     private func drawSelectionHardwiredWires(in ctx: inout GraphicsContext, t: PlanTransform) {
         var pairs: [(String, String)] = []
         switch appState.selection {
@@ -1385,25 +1450,26 @@ struct FloorPlanCanvasView: View {
         default:
             break
         }
+        var seenPairs = Set<String>()
         for (devHref, zh) in pairs {
-            guard let devPin = appState.userStore.keypadPins[devHref] else { continue }
+            guard seenPairs.insert("\(devHref)::\(zh)").inserted,
+                  let devPin = appState.userStore.keypadPins[devHref],
+                  let anchorPlan = appState.circuitAnchorPoint(for: zh, nearestTo: devPin.point) else { continue }
             let srcPt = t.toScreen(devPin.point)
-            for fx in appState.fixtures(for: zh) {
-                let dstPt = t.toScreen(fx.midpoint)
-                var wire = Path()
-                wire.move(to: srcPt)
-                wire.addLine(to: dstPt)
-                ctx.stroke(wire, with: .color(Color.green.opacity(0.28)), style: StrokeStyle(lineWidth: 5.5, lineCap: .round))
-                ctx.stroke(wire, with: .color(Color.green.opacity(0.90)), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+            let dstPt = t.toScreen(anchorPlan)
+            var wire = Path()
+            wire.move(to: srcPt)
+            wire.addLine(to: dstPt)
+            ctx.stroke(wire, with: .color(Color.green.opacity(0.28)), style: StrokeStyle(lineWidth: 5.5, lineCap: .round))
+            ctx.stroke(wire, with: .color(Color.green.opacity(0.90)), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
 
-                if hypot(dstPt.x - srcPt.x, dstPt.y - srcPt.y) > 26 {
-                    let mid = CGPoint(x: (srcPt.x + dstPt.x) / 2, y: (srcPt.y + dstPt.y) / 2)
-                    let badge = CGRect(x: mid.x - 8.5, y: mid.y - 8.5, width: 17, height: 17)
-                    ctx.fill(Path(ellipseIn: badge), with: .color(Color.black.opacity(0.86)))
-                    ctx.stroke(Path(ellipseIn: badge), with: .color(Color.green.opacity(0.9)), lineWidth: 1.1)
-                    let bolt = ctx.resolve(Text("⚡").font(.system(size: 9)))
-                    ctx.draw(bolt, at: mid, anchor: .center)
-                }
+            if hypot(dstPt.x - srcPt.x, dstPt.y - srcPt.y) > 26 {
+                let mid = CGPoint(x: (srcPt.x + dstPt.x) / 2, y: (srcPt.y + dstPt.y) / 2)
+                let badge = CGRect(x: mid.x - 8.5, y: mid.y - 8.5, width: 17, height: 17)
+                ctx.fill(Path(ellipseIn: badge), with: .color(Color.black.opacity(0.86)))
+                ctx.stroke(Path(ellipseIn: badge), with: .color(Color.green.opacity(0.9)), lineWidth: 1.1)
+                let bolt = ctx.resolve(Text("⚡").font(.system(size: 9)))
+                ctx.draw(bolt, at: mid, anchor: .center)
             }
         }
     }
@@ -1433,41 +1499,39 @@ struct FloorPlanCanvasView: View {
         }
     }
 
-    /// Draws hardwired local-load lines (Wallbox/Dimmer & 3-Way Companions -> LocalZone fixtures) when Wiring overlay is toggled ON.
+    /// Draws hardwired local-load lines (ONE wire per circuit -> nearest fixture dot) when Wiring overlay is toggled ON.
     private func drawHardwiredCircuits(in ctx: inout GraphicsContext, t: PlanTransform) {
         for ctrl in appState.allWallControls where !ctrl.localZoneHrefs.isEmpty {
             guard let pin = appState.userStore.keypadPins[ctrl.href] else { continue }
             let srcPt = t.toScreen(pin.point)
             for zHref in ctrl.localZoneHrefs {
-                for fx in appState.fixtures(for: zHref) {
-                    let dstPt = t.toScreen(fx.midpoint)
-                    var path = Path()
-                    path.move(to: srcPt)
-                    path.addLine(to: dstPt)
-                    ctx.stroke(
-                        path,
-                        with: .color(Color.green.opacity(0.62)),
-                        style: StrokeStyle(lineWidth: 1.6, lineCap: .round)
-                    )
-                }
-            }
-        }
-        // Wired 3-Way Companion traveler wires (subtle dashed green!)
-        for slot in appState.userStore.passiveSlots where slot.kind == .wiredCompanion {
-            guard let zHref = slot.targetZoneHref,
-                  let pin = appState.userStore.keypadPins[slot.anchorDeviceHref] else { continue }
-            let srcPt = t.toScreen(pin.point)
-            for fx in appState.fixtures(for: zHref) {
-                let dstPt = t.toScreen(fx.midpoint)
+                guard let anchorPlan = appState.circuitAnchorPoint(for: zHref, nearestTo: pin.point) else { continue }
+                let dstPt = t.toScreen(anchorPlan)
                 var path = Path()
                 path.move(to: srcPt)
                 path.addLine(to: dstPt)
                 ctx.stroke(
                     path,
-                    with: .color(Color.green.opacity(0.55)),
-                    style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [5, 3])
+                    with: .color(Color.green.opacity(0.62)),
+                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round)
                 )
             }
+        }
+        // Wired 3-Way Companion traveler wires (subtle dashed green!)
+        for slot in appState.userStore.passiveSlots where slot.kind == .wiredCompanion {
+            guard let zHref = slot.targetZoneHref,
+                  let pin = appState.userStore.keypadPins[slot.anchorDeviceHref],
+                  let anchorPlan = appState.circuitAnchorPoint(for: zHref, nearestTo: pin.point) else { continue }
+            let srcPt = t.toScreen(pin.point)
+            let dstPt = t.toScreen(anchorPlan)
+            var path = Path()
+            path.move(to: srcPt)
+            path.addLine(to: dstPt)
+            ctx.stroke(
+                path,
+                with: .color(Color.green.opacity(0.55)),
+                style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [5, 3])
+            )
         }
     }
 
@@ -1756,6 +1820,7 @@ private struct FixturePinView: View {
     let isDraggable: Bool
     var isZoomedIn: Bool = false
     var showAlwaysLabel: Bool = false
+    var isPrimaryLabelDot: Bool = true
     let onSelect: () -> Void
     let onDoubleTap: () -> Void
     let onDragSnap: (CGSize, Bool) -> CGSize
@@ -1836,7 +1901,7 @@ private struct FixturePinView: View {
                     }
                 }
 
-                if showAlwaysLabel || isHovered || isSelected || isHighlighted || isLinkCandidate || (isPaintingMode && isIncludedInPaint) {
+                if isPrimaryLabelDot && (showAlwaysLabel || isHovered || isSelected || isHighlighted || isLinkCandidate || (isPaintingMode && isIncludedInPaint)) {
                     HStack(spacing: 3) {
                         Text(isLinkCandidate ? "Link: \(displayName)" : displayName)
                             .lineLimit(1)

@@ -371,6 +371,7 @@ struct DimwitUserStore: Codable, Sendable {
     var ungroupedDeviceHrefs: [String] = []                 // RA3 station devices manually split into standalone
     var hiddenControlHrefs: [String] = []                   // Concealed load banks (inside pantry / closet / behind art)
     var passiveSlots: [PassiveWallboxSlot] = []             // Non-RF physical slots (3-way companions & blank plates)
+    var aiSceneSummaries: [String: String] = [:]            // presetFingerprint -> cached 1-line plain-English summary
 
     enum CodingKeys: String, CodingKey {
         case host, certsDirectory, behaviors, pointers, mirrorGroups, linkedLightGroups
@@ -380,6 +381,7 @@ struct DimwitUserStore: Codable, Sendable {
         case deviceFinishes, buttonEngravings, floorPlanRoomLinks, zoneMinLevels
         case lastPhotoFolderPath, resolvedPhotoFiles
         case customWallboxGroups, ungroupedDeviceHrefs, hiddenControlHrefs, passiveSlots
+        case aiSceneSummaries
     }
 
     init() {}
@@ -412,6 +414,7 @@ struct DimwitUserStore: Codable, Sendable {
         ungroupedDeviceHrefs = try c.decodeIfPresent([String].self, forKey: .ungroupedDeviceHrefs) ?? []
         hiddenControlHrefs = try c.decodeIfPresent([String].self, forKey: .hiddenControlHrefs) ?? []
         passiveSlots = try c.decodeIfPresent([PassiveWallboxSlot].self, forKey: .passiveSlots) ?? []
+        aiSceneSummaries = try c.decodeIfPresent([String: String].self, forKey: .aiSceneSummaries) ?? [:]
     }
 }
 
