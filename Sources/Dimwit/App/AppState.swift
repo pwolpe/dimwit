@@ -4182,27 +4182,46 @@ final class AppState {
 
     // MARK: - Room Presets & 1-Level Scene Compiler
 
-    /// All saved RoomPresets belonging to a room, sorted with Bright/Day first and Off last.
+    /// All saved RoomPresets belonging to a room, sorted automatically brightest → darkest by lighting average (utility loads excluded; Off always last).
     func roomPresets(forRoom roomId: String) -> [RoomPreset] {
         userStore.roomPresets
             .filter { $0.roomId == roomId }
             .sorted { a, b in
-                let rankA = presetSortRank(a)
-                let rankB = presetSortRank(b)
-                if rankA != rankB { return rankA < rankB }
-                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+                compareRoomPresetBrightness(a.targets, nameA: a.name, b.targets, nameB: b.name)
             }
     }
 
-    private func presetSortRank(_ p: RoomPreset) -> Int {
-        let n = p.name.lowercased()
-        if p.isAllOff || n == "off" { return 90 }
-        if n.contains("bright") || n.contains("day") || n.contains("morning") || n.contains("home") { return 10 }
-        if n.contains("dinner") || n.contains("evening") { return 20 }
-        if n.contains("party") || n.contains("lounge") || n.contains("relax") { return 30 }
-        if n.contains("low") || n.contains("dim") || n.contains("movie") { return 40 }
-        if n.contains("night") || n.contains("bed") || n.contains("sleep") { return 50 }
-        return 60
+    /// Computes lighting-only brightness metrics (excluding utility loads like fans & sound machines) for automatic brightest → darkest sorting.
+    private func lightingBrightnessMetrics(for targets: [BehaviorTarget]) -> (allOff: Bool, avg: Double, litCount: Int, totalCount: Int) {
+        let lightingTargets = targets.filter { t in
+            guard let z = zoneByHref[t.zoneHref] else { return true }
+            return !isFanOrUnsafeToPulse(z)
+        }
+        guard !lightingTargets.isEmpty else {
+            return (true, 0, 0, targets.count)
+        }
+        var sum = 0
+        var lit = 0
+        for t in lightingTargets {
+            let lvl = t.kind == .dimmed ? t.level : (t.switchedOn ? 100 : 0)
+            sum += lvl
+            if lvl > 0 { lit += 1 }
+        }
+        let avg = Double(sum) / Double(lightingTargets.count)
+        return (lit == 0, avg, lit, lightingTargets.count)
+    }
+
+    private func compareRoomPresetBrightness(_ targetsA: [BehaviorTarget], nameA: String, _ targetsB: [BehaviorTarget], nameB: String) -> Bool {
+        let mA = lightingBrightnessMetrics(for: targetsA)
+        let mB = lightingBrightnessMetrics(for: targetsB)
+        // 1. Any lit preset always precedes All-Off presets
+        if mA.allOff != mB.allOff { return !mA.allOff }
+        // 2. Higher average lighting brightness comes first
+        if abs(mA.avg - mB.avg) > 0.05 { return mA.avg > mB.avg }
+        // 3. Tie-break: more lit lights, then more total lighting targets, then alphabetical
+        if mA.litCount != mB.litCount { return mA.litCount > mB.litCount }
+        if mA.totalCount != mB.totalCount { return mA.totalCount > mB.totalCount }
+        return nameA.localizedCaseInsensitiveCompare(nameB) == .orderedAscending
     }
 
     /// Deterministic 1-level compiler: merges bound RoomPresets over direct/custom targets and expands Linked Lights.
@@ -4588,11 +4607,7 @@ final class AppState {
             )
         }
         .sorted { a, b in
-            let pa = RoomPreset(roomId: a.roomId, name: a.suggestedName, targets: a.targets)
-            let pb = RoomPreset(roomId: b.roomId, name: b.suggestedName, targets: b.targets)
-            let ra = presetSortRank(pa), rb = presetSortRank(pb)
-            if ra != rb { return ra < rb }
-            return a.callerCount > b.callerCount
+            compareRoomPresetBrightness(a.targets, nameA: a.suggestedName, b.targets, nameB: b.suggestedName)
         }
     }
 

@@ -1246,6 +1246,7 @@ private struct SidebarRoomRow: View {
         let lightZones = roomZones.filter { !appState.isFanOrUnsafeToPulse($0) }
         let litCount = lightZones.filter { (appState.zoneLevels[$0.href] ?? 0) > 0 }.count
         let live = appState.roomLiveAverage(forRoom: room.id)
+        let presetCount = appState.roomPresets(forRoom: room.id).count
         let isSelected = appState.selection == .area(room.id) || appState.focusedRoomId == room.id
 
         HStack(spacing: 8) {
@@ -1312,6 +1313,14 @@ private struct SidebarRoomRow: View {
                     }
                     .buttonStyle(.plain)
                     .help(room.isNativeRA3 ? "Rename Room on RA3" : "Rename Room")
+                } else if presetCount > 0 {
+                    Text("\(presetCount)")
+                        .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.amberAccent.opacity(0.9))
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.amberAccent.opacity(0.14), in: Capsule())
+                        .help("\(presetCount) saved Room Preset\(presetCount == 1 ? "" : "s")")
                 }
             }
         }

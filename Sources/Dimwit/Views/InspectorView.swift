@@ -2449,8 +2449,8 @@ private struct SelectedButtonDirectEditor: View {
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
             }
 
-            // Full-width linked peers / drift banner ONLY when linked or drifted
-            if syncState.isDrifted || !linkedPeers.isEmpty {
+            // Full-width Scene / linked peers / drift banner whenever linked to a Scene or drifted
+            if syncState.isDrifted || !linkedPeers.isEmpty || appState.pointer(for: button.href, slot: activeSlot) != nil {
                 linkedButtonsStrip(syncState: syncState, linkedPeers: linkedPeers)
             }
 
@@ -3043,7 +3043,8 @@ private struct SelectedButtonDirectEditor: View {
             return !other.programmedButtons.isEmpty
         }
 
-        if !otherKeypads.isEmpty {
+        // Hide redundant "Link Another..." inside the faceplate card when the purple Scene bar below already has + and Unlink!
+        if !otherKeypads.isEmpty && linkedPeers.isEmpty && appState.pointer(for: button.href, slot: activeSlot) == nil {
             Button {
                 appState.pendingButtonLinkPicker = PendingButtonLinkPicker(
                     keypadHref: keypad.href,
@@ -3051,16 +3052,13 @@ private struct SelectedButtonDirectEditor: View {
                     slot: activeSlot
                 )
             } label: {
-                Label(
-                    linkedPeers.isEmpty ? "Link Button…" : "Link Another…",
-                    systemImage: "infinity"
-                )
-                .font(.caption.weight(.medium))
-                .frame(maxWidth: .infinity)
+                Label("Link Button…", systemImage: "infinity")
+                    .font(.caption.weight(.medium))
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
-            .help("Link this button with another keypad button so they always stay in sync")
+            .help("Link this button with another keypad button or Scene so they stay in sync")
         }
     }
 
@@ -3293,20 +3291,20 @@ private struct SelectedButtonDirectEditor: View {
             .padding(8)
             .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.40), lineWidth: 1).allowsHitTesting(false))
-        } else if !linkedPeers.isEmpty {
+        } else if !linkedPeers.isEmpty || appState.pointer(for: button.href, slot: activeSlot) != nil {
             let myPtr = appState.pointer(for: button.href, slot: activeSlot)
             let myBeh = myPtr.flatMap { appState.behaviorById[$0.behaviorId] }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 5) {
-                    Image(systemName: "infinity")
+                    Image(systemName: linkedPeers.isEmpty ? (myBeh?.autoSymbol ?? "sparkles") : "infinity")
                         .font(.caption2.bold())
                         .foregroundStyle(.purple)
                     if let beh = myBeh, let ptr = myPtr, ptr.hasOverrides {
-                        Text("Inherits '\(beh.name)' +\(ptr.overrideCount)")
+                        Text("Scene: \(beh.name) +\(ptr.overrideCount)")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.purple)
                     } else if let beh = myBeh {
-                        Text("Linked: \(beh.name) (\(linkedPeers.count + 1))")
+                        Text(linkedPeers.isEmpty ? "Scene: \(beh.name)" : "Scene: \(beh.name) (\(linkedPeers.count + 1))")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.purple)
                     } else {
@@ -3317,12 +3315,12 @@ private struct SelectedButtonDirectEditor: View {
                     Spacer()
 
                     if let beh = myBeh {
-                        Button("Edit Base") {
+                        Button("Edit Scene") {
                             appState.selection = .behavior(beh.id)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
-                        .help("Edit the shared '\(beh.name)' base scene for all linked buttons")
+                        .help("Edit the '\(beh.name)' Scene and its Room Presets")
                     }
 
                     if !otherKeypads.isEmpty {

@@ -235,14 +235,14 @@ struct RoomPresetsSectionView: View {
                     editingPresetId = isEditing ? nil : preset.id
                 }
             } label: {
-                Image(systemName: isEditing ? "chevron.up" : "slider.horizontal.3")
+                Image(systemName: isEditing ? "chevron.up" : "pencil")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(isEditing ? Color.cyan : Color.secondary)
-                    .frame(width: 20, height: 20)
-                    .background(Color.white.opacity(isEditing ? 0.12 : 0.05), in: Circle())
+                    .foregroundStyle(isEditing ? Color.cyan : (isLive ? Color.amberAccent.opacity(0.9) : Color.secondary))
+                    .frame(width: 21, height: 21)
+                    .background(Color.white.opacity(isEditing ? 0.14 : 0.07), in: Circle())
             }
             .buttonStyle(.plain)
-            .help("Edit levels & linked buttons for '\(preset.name)'")
+            .help("Rename, edit levels, or view linked buttons for '\(preset.name)'")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -253,6 +253,27 @@ struct RoomPresetsSectionView: View {
                 .allowsHitTesting(false)
         )
         .shadow(color: isLive ? Color.amberAccent.opacity(0.28) : .clear, radius: 6)
+        .contextMenu {
+            Button {
+                appState.activateRoomPreset(preset)
+            } label: {
+                Label("Run '\(preset.name)' Live", systemImage: "play.fill")
+            }
+            Button {
+                withAnimation(.snappy(duration: 0.16)) {
+                    editingPresetId = preset.id
+                }
+            } label: {
+                Label("Rename / Edit Preset…", systemImage: "pencil")
+            }
+            Divider()
+            Button(role: .destructive) {
+                appState.deleteRoomPreset(preset.id)
+                if editingPresetId == preset.id { editingPresetId = nil }
+            } label: {
+                Label("Delete Preset", systemImage: "trash")
+            }
+        }
         .onHover { hovering in
             appState.hoveredPresetPreviewTargets = hovering ? preset.targets : nil
         }
@@ -382,12 +403,16 @@ private struct RoomPresetInlineEditorCard: View {
                 .buttonStyle(.plain)
             }
 
-            // Quick utility bar: Live Preview toggle + Capture Live + Add Light
+            // Quick utility bar: Live Preview pill + Capture + Add Light
             HStack(spacing: 6) {
-                Toggle("Live", isOn: $livePreview)
-                    .toggleStyle(.checkbox)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                Toggle(isOn: $livePreview) {
+                    Label("Live", systemImage: livePreview ? "bolt.fill" : "bolt.slash")
+                        .font(.caption2.weight(.medium))
+                }
+                .toggleStyle(.button)
+                .buttonStyle(.bordered)
+                .tint(livePreview ? .green : .secondary)
+                .controlSize(.mini)
 
                 Spacer()
 
@@ -395,7 +420,7 @@ private struct RoomPresetInlineEditorCard: View {
                     draft.targets = appState.capturedLiveTargets(from: draft.targets)
                     isDirty = true
                 } label: {
-                    Label("Capture Live", systemImage: "camera.aperture")
+                    Label("Capture", systemImage: "camera.aperture")
                         .font(.caption2)
                 }
                 .buttonStyle(.bordered)
