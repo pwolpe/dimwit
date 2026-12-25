@@ -3189,12 +3189,16 @@ private struct TrimAwareSliderTrack: View {
             in: 0...100,
             step: 1,
             onEditingChanged: { editing in
-                if editing {
+                isDragging = editing
+                if !editing {
                     localValue = Double(level)
                 }
-                isDragging = editing
             }
         )
+        .onAppear { localValue = Double(level) }
+        .onChange(of: level) { _, newVal in
+            if !isDragging { localValue = Double(newVal) }
+        }
         .tint(Color.amberAccent)
         .controlSize(controlSize)
         .background(alignment: .leading) {
@@ -4868,12 +4872,14 @@ struct ColdStartCalibrationSheet: View {
         testTask?.cancel()
         appState.setLowEndTrim(trim, for: zoneHref)
         appState.setLiveZoneLevel(zoneHref, level: originalLevel, immediate: true)
+        appState.activeSheet = nil
         dismiss()
     }
 
     private func restoreAndDismiss() {
         testTask?.cancel()
         appState.setLiveZoneLevel(zoneHref, level: originalLevel, immediate: true)
+        appState.activeSheet = nil
         dismiss()
     }
 }

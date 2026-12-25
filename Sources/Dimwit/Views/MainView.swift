@@ -10,7 +10,8 @@ struct MainView: View {
             if appState.viewMode == .floorPlan {
                 SidebarView()
                     .frame(width: 286)
-                    .clipped()
+                    .clipShape(Rectangle())
+                    .zIndex(2)
 
                 Divider()
             }
@@ -24,13 +25,16 @@ struct MainView: View {
                 }
             }
             .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
+            .contentShape(Rectangle())
+            .clipShape(Rectangle())
+            .zIndex(1)
 
             Divider()
 
             InspectorView()
                 .frame(width: 404)
-                .clipped()
+                .clipShape(Rectangle())
+                .zIndex(2)
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {

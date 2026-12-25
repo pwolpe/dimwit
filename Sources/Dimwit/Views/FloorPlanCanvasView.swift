@@ -195,6 +195,8 @@ struct FloorPlanCanvasView: View {
 
                     ForEach(zFixtures) { fx in
                         let screenPt = transform.toScreen(fx.midpoint)
+                        if screenPt.x >= -20 && screenPt.x <= geo.size.width + 20
+                            && screenPt.y >= -20 && screenPt.y <= geo.size.height + 20 {
                         let displayLevel: Int = {
                             if let pMap = previewMap {
                                 return pMap[zone.href] ?? 0
@@ -280,6 +282,7 @@ struct FloorPlanCanvasView: View {
                             }
                         }
                         .position(screenPt)
+                        }
                     }
                 }
 
@@ -294,6 +297,8 @@ struct FloorPlanCanvasView: View {
                     let keypad = wbPin.lead
                     let gangDevs = wbPin.devices
                     let screenPt = transform.toScreen(wbPin.pin.point)
+                    if screenPt.x >= -20 && screenPt.x <= geo.size.width + 20
+                        && screenPt.y >= -20 && screenPt.y <= geo.size.height + 20 {
                     let behaviorColors = linkedBehaviorColors(for: keypad)
                     let hasDrift = gangDevs.contains { keypadHasDrift($0) }
                     let isMirrored = gangDevs.contains { appState.mirrorGroup(for: $0.href) != nil }
@@ -381,6 +386,7 @@ struct FloorPlanCanvasView: View {
                         }
                     }
                     .position(screenPt)
+                    }
                 }
 
                 // 4.0 Room Focus Top-Left Breadcrumb Pill (quick return to Whole Apartment!)
