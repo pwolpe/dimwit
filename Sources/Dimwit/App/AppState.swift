@@ -105,17 +105,45 @@ struct BlueprintSnapResult: Equatable {
 
 struct LiveActivityEvent: Identifiable, Equatable {
     enum Kind: Equatable {
-        case keypadPress(deviceHref: String, buttonLabel: String)
+        case keypadPress(deviceHref: String, buttonHref: String, buttonLabel: String)
         case zoneChange(zoneHref: String, levelText: String)
+        case occupancy(areaHref: String, occupied: Bool)
+        case externalScene(summary: String, zoneHref: String?)
     }
 
     let id = UUID()
     let kind: Kind
     let title: String
     let detail: String
+    let subtitle: String?
     let planPoint: CGPoint?
     let isAmber: Bool
     let timestamp: Date = Date()
+
+    var coalesceKey: String? {
+        switch kind {
+        case .zoneChange(let zh, _): return "zone::\(zh)"
+        default: return nil
+        }
+    }
+
+    var iconName: String {
+        switch kind {
+        case .keypadPress: return "hand.tap.fill"
+        case .zoneChange: return isAmber ? "lightbulb.fill" : "lightbulb"
+        case .occupancy(_, let occ): return occ ? "figure.walk.motion" : "moon.zzz.fill"
+        case .externalScene: return "sparkles"
+        }
+    }
+
+    var accentColor: Color {
+        switch kind {
+        case .keypadPress: return .cyan
+        case .zoneChange: return isAmber ? .amberAccent : .secondary
+        case .occupancy(_, let occ): return occ ? .mint : .secondary
+        case .externalScene: return .purple
+        }
+    }
 }
 
 struct LinkedLightButtonMismatch: Identifiable {
@@ -242,6 +270,8 @@ final class AppState {
     var previewSlot: PresetSlot = .primary
     var placementTarget: PlacementTarget?
     var liveActivityEvent: LiveActivityEvent?  // Live whimsical ripple & toast when a physical switch/light changes!
+    var activityHistory: [LiveActivityEvent] = []  // Real-time feed of keypad presses, dimmer tweaks, motion sensors & scenes
+    private var lastExternalBurstAt: Date = .distantPast
     var auditWarningCount: Int = 0
     var showCircuitsOverlay: Bool = false
     var isEditingFloorPlanLayout: Bool = false // Locked by default so pins cannot be bumped accidentally
@@ -1794,7 +1824,22 @@ final class AppState {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     for (areaHref, status) in updates {
+                        let prev = self.areaOccupancy[areaHref]
                         self.areaOccupancy[areaHref] = status
+                        if let prev, prev != status, status != "Unknown" {
+                            let isOcc = status.lowercased() == "occupied"
+                            let sensor = self.keypads.first { $0.isOccupancySensor && $0.areaHref == areaHref }
+                            let rName = self.room(byId: areaHref)?.name ?? sensor?.areaName ?? "Room"
+                            let pt = sensor.flatMap { self.gangPin(for: $0)?.point }
+                            self.emitLiveActivity(LiveActivityEvent(
+                                kind: .occupancy(areaHref: areaHref, occupied: isOcc),
+                                title: rName,
+                                detail: isOcc ? "Motion" : "Cleared",
+                                subtitle: isOcc ? "Occupancy sensor triggered" : "Room unoccupied",
+                                planPoint: pt,
+                                isAmber: false
+                            ))
+                        }
                     }
                 }
             },
@@ -1922,10 +1967,13 @@ final class AppState {
 
         if let kp = keypadByHref[btn.deviceHref] {
             let pt = gangPin(for: kp)?.point
+            let assigns = btn.primaryPresetHref.flatMap { assignmentsByPreset[$0] } ?? []
+            let sub = assigns.isEmpty ? nil : sceneSummary(for: assigns)
             emitLiveActivity(LiveActivityEvent(
-                kind: .keypadPress(deviceHref: kp.href, buttonLabel: btn.displayLabel),
+                kind: .keypadPress(deviceHref: kp.href, buttonHref: btn.href, buttonLabel: btn.displayLabel),
                 title: displayName(for: kp),
                 detail: btn.displayLabel,
+                subtitle: sub,
                 planPoint: pt,
                 isAmber: false
             ))
@@ -1943,11 +1991,44 @@ final class AppState {
 
     private func emitLiveActivity(_ event: LiveActivityEvent) {
         liveActivityEvent = event
+        if let key = event.coalesceKey,
+           let first = activityHistory.first,
+           first.coalesceKey == key,
+           event.timestamp.timeIntervalSince(first.timestamp) < 3.5 {
+            activityHistory[0] = event
+        } else {
+            activityHistory.insert(event, at: 0)
+            if activityHistory.count > 40 {
+                activityHistory.removeLast(activityHistory.count - 40)
+            }
+        }
         activityClearTask?.cancel()
         activityClearTask = Task {
             try? await Task.sleep(for: .seconds(3.2))
             if !Task.isCancelled, self.liveActivityEvent?.id == event.id {
                 self.liveActivityEvent = nil
+            }
+        }
+    }
+
+    func clearActivityHistory() {
+        activityHistory.removeAll()
+    }
+
+    func navigate(to event: LiveActivityEvent) {
+        switch event.kind {
+        case .keypadPress(let devHref, let btnHref, _):
+            selection = .keypad(devHref)
+            selectedButtonHref = btnHref
+        case .zoneChange(let zHref, _):
+            selection = .zone(zHref)
+            selectedButtonHref = nil
+        case .occupancy(let areaHref, _):
+            focusRoom(areaHref)
+        case .externalScene(_, let zHref):
+            if let zHref {
+                selection = .zone(zHref)
+                selectedButtonHref = nil
             }
         }
     }
@@ -1965,7 +2046,7 @@ final class AppState {
             }
         }
 
-        // Emit a gentle live ripple for individual wall dimmer/switch changes (when not triggered by a button press toast)
+        // Emit live activity for individual wall dimmer/switch changes or external multi-zone scene shifts
         if changedZones.count == 1,
            lastPressedKeypadHref == nil,
            let (zh, lvl) = changedZones.first,
@@ -1973,10 +2054,32 @@ final class AppState {
             let lvlText = z.isSwitched ? (lvl > 0 ? "On" : "Off") : "\(lvl)%"
             emitLiveActivity(LiveActivityEvent(
                 kind: .zoneChange(zoneHref: zh, levelText: lvlText),
-                title: "\(roomName(for: z)) · \(lightDisplayName(for: z))",
+                title: lightDisplayName(for: z),
                 detail: lvlText,
+                subtitle: roomName(for: z),
                 planPoint: circuitAnchorPoint(for: zh),
                 isAmber: lvl > 0
+            ))
+        } else if changedZones.count >= 2,
+                  changedZones.count <= 24,
+                  lastPressedKeypadHref == nil,
+                  now.timeIntervalSince(lastExternalBurstAt) > 2.0 {
+            lastExternalBurstAt = now
+            let roomSet = Set(changedZones.compactMap { zoneByHref[$0.0].map { roomName(for: $0) } })
+            let matched = activeHomeSceneName
+            let title = matched ?? (roomSet.count == 1 ? (roomSet.first ?? "Scene Change") : "Scene Change")
+            let detail = "\(changedZones.count) loads"
+            let sub = matched != nil
+                ? "Matched live · \(changedZones.count) loads updated"
+                : roomSet.sorted().prefix(3).joined(separator: ", ")
+            let firstHref = changedZones.first?.0
+            emitLiveActivity(LiveActivityEvent(
+                kind: .externalScene(summary: sub, zoneHref: firstHref),
+                title: title,
+                detail: detail,
+                subtitle: sub.isEmpty ? nil : sub,
+                planPoint: firstHref.flatMap { circuitAnchorPoint(for: $0) },
+                isAmber: false
             ))
         }
 
@@ -3575,16 +3678,46 @@ final class AppState {
         return true
     }
 
-    /// Featured main-space mood buttons (prefers first Linked Keypad group, or the keypad with the most multi-room buttons).
-    var featuredMoodKeypad: LutronKeypadDevice? {
-        if let firstGroup = userStore.mirrorGroups.first,
-           let leadHref = firstGroup.keypadHrefs.first,
-           let lead = keypadByHref[leadHref],
-           lead.programmedButtons.count >= 3 {
-            return lead
+    /// Ambient name of the currently active main-space scene, if live levels match one of the main keypad's buttons.
+    var activeHomeSceneName: String? {
+        let mainKp: LutronKeypadDevice? = {
+            if let firstGroup = userStore.mirrorGroups.first,
+               let leadHref = firstGroup.keypadHrefs.first,
+               let lead = keypadByHref[leadHref],
+               lead.programmedButtons.count >= 3 {
+                return lead
+            }
+            return primaryKeypads.max { $0.programmedButtons.count < $1.programmedButtons.count }
+        }()
+        guard let kp = mainKp else { return nil }
+        return kp.programmedButtons.first { isButtonCurrentlyActive($0) }?.displayLabel
+    }
+
+    /// Running non-light utility loads (e.g., exhaust fans, sound machines) that are easy to forget out of sight.
+    var runningUtilityLoads: [LutronZone] {
+        displayZones.filter { z in
+            isFanOrUnsafeToPulse(z) && (zoneLevels[primaryZoneHref(for: z.href)] ?? 0) > 0
+        }.sorted { (roomName(for: $0), $0.name) < (roomName(for: $1), $1.name) }
+    }
+
+    /// Rooms currently reporting live motion occupancy via a RadioRA 3 sensor.
+    var occupiedSensorRooms: [(room: DimwitRoom, sensor: LutronKeypadDevice)] {
+        keypads.filter(\.isOccupancySensor).compactMap { sensor in
+            guard isOccupied(sensor), let r = room(byId: roomId(for: sensor)) else { return nil }
+            return (r, sensor)
         }
-        return primaryKeypads.max { a, b in
-            a.programmedButtons.count < b.programmedButtons.count
+    }
+
+    /// Sensors reporting low battery or degraded availability.
+    var attentionSensors: [(sensor: LutronKeypadDevice, note: String)] {
+        keypads.filter(\.isOccupancySensor).compactMap { sensor in
+            if let b = sensorBattery[sensor.href], b.lowercased().contains("low") {
+                return (sensor, "Low battery")
+            }
+            if let a = sensorAvailability[sensor.href], !a.isEmpty, a.lowercased() != "available" {
+                return (sensor, a)
+            }
+            return nil
         }
     }
 

@@ -50,32 +50,35 @@ private struct EmptyInspectorView: View {
 
     var body: some View {
         let totalZones = appState.displayZones.count
-        let litZones = appState.displayZones.filter { (appState.zoneLevels[appState.primaryZoneHref(for: $0.href)] ?? 0) > 0 }
+        let litZones = appState.displayZones.filter {
+            !appState.isFanOrUnsafeToPulse($0) && (appState.zoneLevels[appState.primaryZoneHref(for: $0.href)] ?? 0) > 0
+        }
+        let litRoomCount = Set(litZones.map { appState.roomId(for: $0) }).count
         let isMapped = totalZones > 0 && Double(appState.totalPlacedZoneCount) / Double(totalZones) >= 0.5
         let linkedBtnGroups = appState.userStore.behaviors.filter { appState.linkedButtons(for: $0.id).count >= 2 }
-
-        // Rooms currently lit right now (sorted by number of lit lights)
-        let litRooms: [(room: DimwitRoom, litCount: Int, avgPct: Int)] = appState.allRooms.compactMap { room in
-            let rZones = appState.displayZones.filter { appState.roomId(for: $0) == room.id }
-            let rLit = rZones.compactMap { z -> Int? in
-                let lvl = appState.zoneLevels[appState.primaryZoneHref(for: z.href)] ?? 0
-                return lvl > 0 ? lvl : nil
-            }
-            guard !rLit.isEmpty else { return nil }
-            let avg = Int((Double(rLit.reduce(0, +)) / Double(rLit.count)).rounded())
-            return (room, rLit.count, avg)
-        }.sorted { a, b in
-            if a.litCount != b.litCount { return a.litCount > b.litCount }
-            return a.room.name.localizedCaseInsensitiveCompare(b.room.name) == .orderedAscending
-        }
+        let runningUtilities = appState.runningUtilityLoads
+        let occupiedRooms = appState.occupiedSensorRooms
+        let attentionSensors = appState.attentionSensors
+        let activeScene = appState.activeHomeSceneName
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                // Live Home Header
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(appState.projectName)
-                            .font(.title2.bold())
+            VStack(alignment: .leading, spacing: 18) {
+                // 1. Living Home Pulse Header
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            Text(appState.projectName)
+                                .font(.title2.bold())
+                            if let scene = activeScene {
+                                Text(scene)
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(Color.amberAccent.opacity(0.16), in: Capsule())
+                                    .overlay(Capsule().stroke(Color.amberAccent.opacity(0.45), lineWidth: 1))
+                                    .foregroundStyle(.amberAccent)
+                            }
+                        }
                         HStack(spacing: 6) {
                             Circle()
                                 .fill(litZones.isEmpty ? Color.secondary.opacity(0.4) : Color.amberAccent)
@@ -83,7 +86,7 @@ private struct EmptyInspectorView: View {
                                 .shadow(color: litZones.isEmpty ? .clear : Color.amberAccent.opacity(0.8), radius: 3)
                             Text(litZones.isEmpty
                                  ? "All lights off"
-                                 : "\(litZones.count) light\(litZones.count == 1 ? "" : "s") on across \(litRooms.count) room\(litRooms.count == 1 ? "" : "s")")
+                                 : "\(litZones.count) light\(litZones.count == 1 ? "" : "s") on · \(litRoomCount) room\(litRoomCount == 1 ? "" : "s")")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
@@ -100,112 +103,234 @@ private struct EmptyInspectorView: View {
                     .help("Open printable HTML lighting cheat sheet")
                 }
 
-                // Quick Moods from your main Linked / Primary Keypad!
-                if let moodKp = appState.featuredMoodKeypad {
-                    let moodTitle = appState.mirrorGroup(for: moodKp.href)?.name ?? appState.displayName(for: moodKp)
-                    let buttons = moodKp.programmedButtons
-                    if !buttons.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("QUICK MOODS")
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                                    .tracking(0.9)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Text(moodTitle)
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                            }
-
-                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
-                                ForEach(buttons) { btn in
-                                    let isActive = appState.isButtonCurrentlyActive(btn)
-                                    Button {
-                                        appState.pressButtonLive(btn.href)
-                                    } label: {
-                                        VStack(spacing: 3) {
-                                            Text(btn.displayLabel)
-                                                .font(.caption.weight(.semibold))
-                                                .lineLimit(1)
-                                            if isActive {
-                                                Text("Active")
-                                                    .font(.system(size: 8.5, weight: .bold))
-                                                    .foregroundStyle(.amberAccent)
-                                            }
-                                        }
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 9)
-                                        .padding(.horizontal, 6)
-                                        .background(
-                                            isActive ? Color.amberAccent.opacity(0.18) : Color.white.opacity(0.05),
-                                            in: RoundedRectangle(cornerRadius: 8)
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 8)
-                                                .stroke(isActive ? Color.amberAccent.opacity(0.85) : Color.white.opacity(0.09), lineWidth: isActive ? 1.4 : 1)
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help("Press \(btn.displayLabel) live on RA3")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Rooms Currently Lit (1-click jump into Room Focus Mode!)
-                if !litRooms.isEmpty {
+                // 2. Quietly Running / Live Presence (only surfaces things you can't see from across the home!)
+                if !runningUtilities.isEmpty || !occupiedRooms.isEmpty || !attentionSensors.isEmpty {
                     VStack(alignment: .leading, spacing: 7) {
-                        Text("LIT RIGHT NOW")
+                        Text("RUNNING IN THE BACKGROUND")
                             .font(.system(size: 10, weight: .bold, design: .rounded))
                             .tracking(0.9)
                             .foregroundStyle(.secondary)
 
-                        VStack(spacing: 5) {
-                            ForEach(litRooms, id: \.room.id) { item in
+                        VStack(spacing: 6) {
+                            ForEach(occupiedRooms, id: \.sensor.href) { item in
                                 Button {
                                     appState.focusRoom(item.room.id)
                                 } label: {
                                     HStack(spacing: 8) {
-                                        Circle()
-                                            .fill(Color.amberAccent)
-                                            .frame(width: 7, height: 7)
-                                        Text(item.room.name)
-                                            .font(.callout.weight(.medium))
-                                            .foregroundStyle(.primary)
-                                            .lineLimit(1)
+                                        Image(systemName: "figure.walk.motion")
+                                            .font(.caption)
+                                            .foregroundStyle(.mint)
+                                            .frame(width: 18)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(item.room.name)
+                                                .font(.callout.weight(.medium))
+                                                .foregroundStyle(.primary)
+                                            Text("Occupied · motion sensor active")
+                                                .font(.caption2)
+                                                .foregroundStyle(.mint)
+                                        }
                                         Spacer()
-                                        Text("\(item.litCount) on · \(item.avgPct)%")
-                                            .font(.caption2.monospacedDigit())
-                                            .foregroundStyle(.amberAccent)
                                         Image(systemName: "chevron.right")
                                             .font(.caption2)
                                             .foregroundStyle(.tertiary)
                                     }
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 7)
-                                    .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.07), lineWidth: 1))
+                                    .background(Color.mint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.mint.opacity(0.24), lineWidth: 1))
                                 }
                                 .buttonStyle(.plain)
+                            }
+
+                            ForEach(runningUtilities) { z in
+                                let isFan = z.name.lowercased().contains("fan")
+                                let primaryHref = appState.primaryZoneHref(for: z.href)
+                                HStack(spacing: 8) {
+                                    Image(systemName: isFan ? "fan.fill" : "speaker.wave.2.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(isFan ? .cyan : .purple)
+                                        .frame(width: 18)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text("\(appState.roomName(for: z)) · \(z.name)")
+                                            .font(.callout.weight(.medium))
+                                            .lineLimit(1)
+                                        Text(isFan ? "Exhaust fan running" : "Running")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Button("Off") {
+                                        appState.setLiveZoneLevel(primaryHref, level: 0, immediate: true)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    appState.selection = .zone(z.href)
+                                }
+                            }
+
+                            ForEach(attentionSensors, id: \.sensor.href) { item in
+                                HStack(spacing: 8) {
+                                    Image(systemName: "battery.25percent")
+                                        .font(.caption)
+                                        .foregroundStyle(.orange)
+                                        .frame(width: 18)
+                                    Text("\(appState.roomName(for: item.sensor)) Sensor · \(item.note)")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.orange)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.28), lineWidth: 1))
                             }
                         }
                     }
                 }
 
-                Divider().opacity(0.5)
+                // 3. Real-Time Home Activity Timeline (surfacing live wall presses, dimmer tweaks, motion & scenes!)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Text("LIVE ACTIVITY")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .tracking(0.9)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(appState.connectionState.isConnected ? Color.mint : Color.secondary)
+                                .frame(width: 5.5, height: 5.5)
+                            Text(appState.connectionState.isConnected ? "Live" : "Offline")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(appState.connectionState.isConnected ? .mint : .secondary)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background((appState.connectionState.isConnected ? Color.mint : Color.secondary).opacity(0.12), in: Capsule())
+                        Spacer()
+                        if !appState.activityHistory.isEmpty {
+                            Button("Clear") {
+                                appState.clearActivityHistory()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        }
+                    }
 
-                // Compact System Summary Tiles
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    StatTile(title: "Lights & Loads", value: "\(totalZones)", sub: "\(appState.totalPlacedZoneCount) mapped", color: .amberAccent)
-                    StatTile(title: "Wall Controls", value: "\(appState.allWallControls.count)", sub: "\(appState.userStore.keypadPins.count) mapped", color: .cyan)
-                    StatTile(title: "Linked Keypads", value: "\(appState.userStore.mirrorGroups.count)", sub: "synced twins", color: .cyan)
-                    StatTile(title: "Linked Buttons", value: "\(linkedBtnGroups.count)", sub: "shared scenes", color: .purple)
+                    if appState.activityHistory.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 7) {
+                                Image(systemName: "waveform.path.ecg")
+                                    .font(.caption)
+                                    .foregroundStyle(.cyan.opacity(0.85))
+                                Text("Listening to RadioRA 3 in real time")
+                                    .font(.callout.weight(.medium))
+                            }
+                            Text("Wall keypad presses, dimmer adjustments, motion sensors, and scene shifts appear here the instant they happen.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.07), lineWidth: 1))
+                    } else {
+                        TimelineView(.periodic(from: .now, by: 15)) { context in
+                            VStack(spacing: 5) {
+                                ForEach(appState.activityHistory.prefix(16)) { evt in
+                                    Button {
+                                        appState.navigate(to: evt)
+                                    } label: {
+                                        HStack(alignment: .center, spacing: 9) {
+                                            Image(systemName: evt.iconName)
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(evt.accentColor)
+                                                .frame(width: 24, height: 24)
+                                                .background(evt.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+
+                                            VStack(alignment: .leading, spacing: 1.5) {
+                                                HStack(spacing: 5) {
+                                                    Text(evt.title)
+                                                        .font(.callout.weight(.medium))
+                                                        .foregroundStyle(.primary)
+                                                        .lineLimit(1)
+                                                    Text(evt.detail)
+                                                        .font(.caption2.weight(.semibold))
+                                                        .padding(.horizontal, 5.5)
+                                                        .padding(.vertical, 1)
+                                                        .background(evt.accentColor.opacity(0.16), in: Capsule())
+                                                        .foregroundStyle(evt.accentColor)
+                                                }
+                                                if let sub = evt.subtitle, !sub.isEmpty {
+                                                    Text(sub)
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                }
+                                            }
+                                            Spacer(minLength: 4)
+                                            Text(relativeTimeLabel(from: evt.timestamp, now: context.date))
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(.tertiary)
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 7)
+                                        .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+                                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.06), lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Quiet System Summary Strip
+                Divider().opacity(0.45)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 0) {
+                        microMetric(value: "\(totalZones)", label: "Lights")
+                        Spacer()
+                        microMetric(value: "\(appState.allWallControls.count)", label: "Controls")
+                        Spacer()
+                        Button {
+                            appState.viewMode = .connections
+                        } label: {
+                            microMetric(value: "\(appState.userStore.mirrorGroups.count)", label: "Twin Groups", tint: .cyan)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Button {
+                            appState.viewMode = .connections
+                        } label: {
+                            microMetric(value: "\(linkedBtnGroups.count)", label: "Shared", tint: .purple)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 4)
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "sparkles")
+                            .font(.caption2)
+                            .foregroundStyle(.purple.opacity(0.85))
+                        Text("Press ⌘K to ask about any light, keypad, or scene.")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
 
                 // Only show onboarding checklist until the home is mapped
                 if !isMapped {
-                    Divider().opacity(0.5)
+                    Divider().opacity(0.45)
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Getting Started")
                             .font(.headline)
@@ -218,30 +343,25 @@ private struct EmptyInspectorView: View {
             .padding(16)
         }
     }
-}
 
-private struct StatTile: View {
-    let title: String
-    let value: String
-    let sub: String
-    let color: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+    private func microMetric(value: String, label: String, tint: Color = .primary) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
             Text(value)
-                .font(.title2.bold().monospacedDigit())
-                .foregroundStyle(color)
-            Text(sub)
+                .font(.callout.bold().monospacedDigit())
+                .foregroundStyle(tint)
+            Text(label)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private func relativeTimeLabel(from date: Date, now: Date) -> String {
+        let sec = max(0, Int(now.timeIntervalSince(date)))
+        if sec < 15 { return "Now" }
+        if sec < 60 { return "\(sec)s" }
+        let min = sec / 60
+        if min < 60 { return "\(min)m" }
+        return "\(min / 60)h"
     }
 }
 

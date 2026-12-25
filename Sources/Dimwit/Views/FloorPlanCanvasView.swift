@@ -437,10 +437,10 @@ struct FloorPlanCanvasView: View {
                     }
                 }
 
-                // 4a. Live Activity Ripple & Whimsical Toast (when a physical switch or light changes live!)
+                // 4a. Live Activity Ripple & Whimsical Toast (when a physical switch, sensor, or light changes live!)
                 if let evt = appState.liveActivityEvent {
                     if let planPt = evt.planPoint {
-                        LiveActivityRippleView(color: evt.isAmber ? .amberAccent : .cyan)
+                        LiveActivityRippleView(color: evt.accentColor)
                             .id(evt.id)
                             .position(transform.toScreen(planPt))
                             .allowsHitTesting(false)
@@ -448,9 +448,9 @@ struct FloorPlanCanvasView: View {
 
                     VStack {
                         HStack(spacing: 7) {
-                            Image(systemName: evt.isAmber ? "lightbulb.fill" : "hand.tap.fill")
+                            Image(systemName: evt.iconName)
                                 .font(.caption2)
-                                .foregroundStyle(evt.isAmber ? Color.amberAccent : Color.cyan)
+                                .foregroundStyle(evt.accentColor)
                             Text(evt.title)
                                 .font(.caption.weight(.semibold))
                             Text("→")
@@ -458,12 +458,12 @@ struct FloorPlanCanvasView: View {
                                 .foregroundStyle(.tertiary)
                             Text(evt.detail)
                                 .font(.caption.bold())
-                                .foregroundStyle(evt.isAmber ? Color.amberAccent : Color.cyan)
+                                .foregroundStyle(evt.accentColor)
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke((evt.isAmber ? Color.amberAccent : Color.cyan).opacity(0.45), lineWidth: 1))
+                        .overlay(Capsule().stroke(evt.accentColor.opacity(0.45), lineWidth: 1))
                         .shadow(color: .black.opacity(0.35), radius: 8)
                         .padding(.top, 14)
                         .transition(.opacity.combined(with: .move(edge: .top)))
