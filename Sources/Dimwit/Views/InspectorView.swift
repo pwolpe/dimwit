@@ -2554,44 +2554,83 @@ private struct SelectedButtonDirectEditor: View {
                                 }
                             }
                         } else {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 5)], alignment: .leading, spacing: 5) {
-                                ForEach(offIndices, id: \.self) { idx in
+                            // Group off lights cleanly by Room so full light names are NEVER truncated!
+                            let groupedOff: [(room: String, indices: [Int])] = {
+                                var byRoom: [String: [Int]] = [:]
+                                for idx in offIndices {
                                     let zh = draftTargets[idx].zoneHref
-                                    let label = appState.zoneByHref[zh].map { appState.lightFullDisplayName(for: $0) } ?? zh
-                                    HStack(spacing: 4) {
-                                        Button {
-                                            bringTargetOn(at: idx)
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                Circle()
-                                                    .fill(Color.white.opacity(0.22))
-                                                    .frame(width: 6, height: 6)
-                                                Text(label)
-                                                    .font(.caption2)
-                                                    .lineLimit(1)
-                                            }
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help("Click to turn this light On in the scene")
-
-                                        Spacer(minLength: 2)
-
-                                        Button {
-                                            draftTargets.removeAll { $0.zoneHref == zh }
-                                            mismatchNotes.removeValue(forKey: zh)
-                                            isDirty = true
-                                        } label: {
-                                            Image(systemName: "xmark")
-                                                .font(.system(size: 8, weight: .bold))
-                                                .foregroundStyle(.tertiary)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .help("Remove from button")
+                                    let rName = appState.zoneByHref[zh].map { appState.roomName(for: $0) } ?? "Other"
+                                    byRoom[rName, default: []].append(idx)
+                                }
+                                return byRoom.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.map { r in
+                                    let sorted = (byRoom[r] ?? []).sorted { a, b in
+                                        let na = appState.zoneByHref[draftTargets[a].zoneHref].map { appState.lightDisplayName(for: $0) } ?? ""
+                                        let nb = appState.zoneByHref[draftTargets[b].zoneHref].map { appState.lightDisplayName(for: $0) } ?? ""
+                                        return na.localizedCaseInsensitiveCompare(nb) == .orderedAscending
                                     }
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 4)
-                                    .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 6))
-                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.08), lineWidth: 0.7))
+                                    return (r, sorted)
+                                }
+                            }()
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(groupedOff, id: \.room) { group in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(group.room.uppercased())
+                                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                            .tracking(0.7)
+                                            .foregroundStyle(.secondary)
+                                            .padding(.leading, 2)
+
+                                        ForEach(group.indices, id: \.self) { idx in
+                                            let zh = draftTargets[idx].zoneHref
+                                            let lightName = appState.zoneByHref[zh].map { appState.lightDisplayName(for: $0) } ?? zh
+                                            let isLinked = appState.linkedLightGroup(for: zh) != nil
+                                            HStack(spacing: 7) {
+                                                Button {
+                                                    bringTargetOn(at: idx)
+                                                } label: {
+                                                    HStack(spacing: 6) {
+                                                        Circle()
+                                                            .fill(Color.cyan.opacity(0.45))
+                                                            .frame(width: 6, height: 6)
+                                                        if isLinked {
+                                                            Image(systemName: "infinity")
+                                                                .font(.system(size: 9, weight: .bold))
+                                                                .foregroundStyle(.amberAccent.opacity(0.8))
+                                                        }
+                                                        Text(lightName)
+                                                            .font(.caption.weight(.medium))
+                                                            .foregroundStyle(.primary.opacity(0.9))
+                                                            .lineLimit(1)
+                                                        Spacer(minLength: 4)
+                                                        Text("Off")
+                                                            .font(.caption2.monospacedDigit())
+                                                            .foregroundStyle(.secondary)
+                                                    }
+                                                    .contentShape(Rectangle())
+                                                }
+                                                .buttonStyle(.plain)
+                                                .help("\(group.room) · \(lightName) — Click to turn On in this scene")
+
+                                                Button {
+                                                    draftTargets.removeAll { $0.zoneHref == zh }
+                                                    mismatchNotes.removeValue(forKey: zh)
+                                                    isDirty = true
+                                                } label: {
+                                                    Image(systemName: "xmark")
+                                                        .font(.system(size: 9, weight: .bold))
+                                                        .foregroundStyle(.tertiary)
+                                                        .frame(width: 18, height: 18)
+                                                }
+                                                .buttonStyle(.plain)
+                                                .help("Remove \(lightName) from this button")
+                                            }
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
+                                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.08), lineWidth: 0.7))
+                                        }
+                                    }
                                 }
                             }
                         }
