@@ -1930,6 +1930,7 @@ private struct OccupancySensorEditorView: View {
                         Text(tab.rawValue).tag(tab)
                     }
                 }
+                .labelsHidden()
                 .pickerStyle(.segmented)
                 .controlSize(.small)
 
@@ -3078,6 +3079,7 @@ private struct SelectedButtonDirectEditor: View {
                     .foregroundStyle(.orange)
 
                 if button.secondaryPresetHref != nil {
+                    Spacer(minLength: 4)
                     Picker("Slot", selection: Binding(
                         get: { appState.selectedSlot },
                         set: { appState.selectedSlot = $0 }
@@ -3085,8 +3087,10 @@ private struct SelectedButtonDirectEditor: View {
                         Text("On").tag(PresetSlot.primary)
                         Text("Off").tag(PresetSlot.secondary)
                     }
+                    .labelsHidden()
                     .pickerStyle(.segmented)
                     .controlSize(.mini)
+                    .fixedSize()
                 }
             }
             Text("Pressing twice toggles off. Converting Toggle → Scene requires Lutron Designer.")
