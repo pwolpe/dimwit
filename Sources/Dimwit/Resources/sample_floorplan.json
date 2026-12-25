@@ -1,82 +1,851 @@
 {
-  "name": "Sample Home",
-  "address": "",
-  "unit": "Sample Floor Plan",
-  "ceilingHeight": 9.5,
+  "name": "Cedar Ridge Residence",
+  "address": "420 Cedar Ridge Rd",
+  "unit": "Main Level",
+  "ceilingHeight": 10.0,
   "bounds": {
     "minX": 0,
-    "maxX": 42,
+    "maxX": 54,
     "minY": 0,
-    "maxY": 32
+    "maxY": 36
   },
   "rooms": [
     {
-      "id": "entry",
-      "name": "Entry",
-      "shortName": "ENTRY",
-      "category": "circulation",
-      "polygon": [[0, 0], [10, 0], [10, 12], [0, 12]],
-      "labelPoint": [5, 6]
+      "id": "terrace",
+      "name": "Terrace",
+      "shortName": "TERRACE",
+      "printedDims": "22' \u00d7 10'",
+      "material": "bluestone",
+      "polygon": [
+        [
+          0,
+          26
+        ],
+        [
+          22,
+          26
+        ],
+        [
+          22,
+          36
+        ],
+        [
+          0,
+          36
+        ]
+      ],
+      "labelPos": [
+        11,
+        33.4
+      ],
+      "category": "outdoor",
+      "notes": "Covered north terrace"
     },
     {
-      "id": "living-room",
-      "name": "Living Room",
-      "shortName": "LIVING",
+      "id": "great-room",
+      "name": "Great Room",
+      "shortName": "GREAT ROOM",
+      "printedDims": "22' \u00d7 18'",
+      "material": "white oak",
+      "polygon": [
+        [
+          0,
+          8
+        ],
+        [
+          22,
+          8
+        ],
+        [
+          22,
+          26
+        ],
+        [
+          0,
+          26
+        ]
+      ],
+      "labelPos": [
+        11,
+        17
+      ],
       "category": "living",
-      "polygon": [[10, 0], [30, 0], [30, 18], [10, 18]],
-      "labelPoint": [20, 9]
+      "notes": "Vaulted living area with fireplace"
+    },
+    {
+      "id": "foyer",
+      "name": "Foyer",
+      "shortName": "FOYER",
+      "printedDims": "10' \u00d7 8'",
+      "material": "limestone",
+      "polygon": [
+        [
+          0,
+          0
+        ],
+        [
+          10,
+          0
+        ],
+        [
+          10,
+          8
+        ],
+        [
+          0,
+          8
+        ]
+      ],
+      "labelPos": [
+        5,
+        6.2
+      ],
+      "category": "circulation"
+    },
+    {
+      "id": "study",
+      "name": "Study",
+      "shortName": "STUDY",
+      "printedDims": "12' \u00d7 8'",
+      "material": "white oak",
+      "polygon": [
+        [
+          10,
+          0
+        ],
+        [
+          22,
+          0
+        ],
+        [
+          22,
+          8
+        ],
+        [
+          10,
+          8
+        ]
+      ],
+      "labelPos": [
+        16,
+        4
+      ],
+      "category": "living"
+    },
+    {
+      "id": "dining",
+      "name": "Dining",
+      "shortName": "DINING",
+      "printedDims": "14' \u00d7 14'",
+      "material": "white oak",
+      "polygon": [
+        [
+          22,
+          22
+        ],
+        [
+          36,
+          22
+        ],
+        [
+          36,
+          36
+        ],
+        [
+          22,
+          36
+        ]
+      ],
+      "labelPos": [
+        29,
+        32.8
+      ],
+      "category": "living"
     },
     {
       "id": "kitchen",
       "name": "Kitchen",
       "shortName": "KITCHEN",
-      "category": "living",
-      "polygon": [[30, 0], [42, 0], [42, 18], [30, 18]],
-      "labelPoint": [36, 9]
+      "printedDims": "14' \u00d7 12'",
+      "material": "white oak",
+      "polygon": [
+        [
+          22,
+          10
+        ],
+        [
+          36,
+          10
+        ],
+        [
+          36,
+          22
+        ],
+        [
+          22,
+          22
+        ]
+      ],
+      "labelPos": [
+        29,
+        19.6
+      ],
+      "category": "living"
     },
     {
-      "id": "hallway",
-      "name": "Hallway",
-      "shortName": "HALL",
-      "category": "circulation",
-      "polygon": [[0, 12], [10, 12], [10, 20], [0, 20]],
-      "labelPoint": [5, 16]
+      "id": "gallery",
+      "name": "Gallery",
+      "shortName": "GALLERY",
+      "printedDims": "14' \u00d7 5'",
+      "material": "white oak",
+      "polygon": [
+        [
+          22,
+          5
+        ],
+        [
+          36,
+          5
+        ],
+        [
+          36,
+          10
+        ],
+        [
+          22,
+          10
+        ]
+      ],
+      "labelPos": [
+        29,
+        8.6
+      ],
+      "category": "circulation"
     },
     {
-      "id": "primary-bedroom",
-      "name": "Primary Bedroom",
-      "shortName": "BEDROOM 1",
-      "category": "bedroom",
-      "polygon": [[22, 18], [42, 18], [42, 32], [22, 32]],
-      "labelPoint": [32, 25]
+      "id": "pantry",
+      "name": "Pantry",
+      "shortName": "PANTRY",
+      "printedDims": "8' \u00d7 5'",
+      "material": "tile",
+      "polygon": [
+        [
+          22,
+          0
+        ],
+        [
+          30,
+          0
+        ],
+        [
+          30,
+          5
+        ],
+        [
+          22,
+          5
+        ]
+      ],
+      "labelPos": [
+        26,
+        2.5
+      ],
+      "category": "utility"
     },
     {
-      "id": "guest-bedroom",
-      "name": "Bedroom 2",
-      "shortName": "BEDROOM 2",
-      "category": "bedroom",
-      "polygon": [[0, 20], [14, 20], [14, 32], [0, 32]],
-      "labelPoint": [7, 26]
+      "id": "powder-room",
+      "name": "Powder",
+      "shortName": "POWDER",
+      "printedDims": "6' \u00d7 5'",
+      "material": "stone",
+      "polygon": [
+        [
+          30,
+          0
+        ],
+        [
+          36,
+          0
+        ],
+        [
+          36,
+          5
+        ],
+        [
+          30,
+          5
+        ]
+      ],
+      "labelPos": [
+        33,
+        2.5
+      ],
+      "category": "bath"
     },
     {
-      "id": "bath-1",
-      "name": "Bathroom",
-      "shortName": "BATH",
-      "category": "bath",
-      "polygon": [[14, 18], [22, 18], [22, 32], [14, 32]],
-      "labelPoint": [18, 25]
+      "id": "primary-suite",
+      "name": "Primary Suite",
+      "shortName": "PRIMARY SUITE",
+      "printedDims": "18' \u00d7 16'",
+      "material": "white oak",
+      "polygon": [
+        [
+          36,
+          20
+        ],
+        [
+          54,
+          20
+        ],
+        [
+          54,
+          36
+        ],
+        [
+          36,
+          36
+        ]
+      ],
+      "labelPos": [
+        45,
+        33.0
+      ],
+      "category": "bedroom"
+    },
+    {
+      "id": "primary-bath",
+      "name": "Primary Bath",
+      "shortName": "PRIMARY BATH",
+      "printedDims": "10' \u00d7 10'",
+      "material": "marble",
+      "polygon": [
+        [
+          36,
+          10
+        ],
+        [
+          46,
+          10
+        ],
+        [
+          46,
+          20
+        ],
+        [
+          36,
+          20
+        ]
+      ],
+      "labelPos": [
+        41,
+        15
+      ],
+      "category": "bath"
+    },
+    {
+      "id": "walk-in-closet",
+      "name": "Closet",
+      "shortName": "CLOSET",
+      "printedDims": "8' \u00d7 10'",
+      "material": "white oak",
+      "polygon": [
+        [
+          46,
+          10
+        ],
+        [
+          54,
+          10
+        ],
+        [
+          54,
+          20
+        ],
+        [
+          46,
+          20
+        ]
+      ],
+      "labelPos": [
+        50,
+        15
+      ],
+      "category": "utility"
+    },
+    {
+      "id": "guest-suite",
+      "name": "Guest Suite",
+      "shortName": "GUEST SUITE",
+      "printedDims": "18' \u00d7 10'",
+      "material": "white oak",
+      "polygon": [
+        [
+          36,
+          0
+        ],
+        [
+          54,
+          0
+        ],
+        [
+          54,
+          10
+        ],
+        [
+          36,
+          10
+        ]
+      ],
+      "labelPos": [
+        45,
+        5
+      ],
+      "category": "bedroom"
     }
   ],
   "walls": [
-    {"id": "w-south", "x1": 0, "y1": 0, "x2": 42, "y2": 0.6, "kind": "exterior", "openings": [{"id": "d-front", "offset": 3, "width": 3, "kind": "door"}]},
-    {"id": "w-north", "x1": 0, "y1": 31.4, "x2": 42, "y2": 32, "kind": "exterior", "openings": [{"id": "win-1", "offset": 4, "width": 6, "kind": "window"}, {"id": "win-2", "offset": 26, "width": 10, "kind": "window"}]},
-    {"id": "w-west", "x1": 0, "y1": 0, "x2": 0.6, "y2": 32, "kind": "exterior"},
-    {"id": "w-east", "x1": 41.4, "y1": 0, "x2": 42, "y2": 32, "kind": "exterior", "openings": [{"id": "win-3", "offset": 4, "width": 8, "kind": "window"}]},
-    {"id": "w-entry-living", "x1": 9.75, "y1": 0, "x2": 10.25, "y2": 18, "kind": "interior", "openings": [{"id": "o-entry", "offset": 3, "width": 5, "kind": "opening"}]},
-    {"id": "w-mid-horiz", "x1": 10, "y1": 17.75, "x2": 42, "y2": 18.25, "kind": "interior", "openings": [{"id": "d-bed1", "offset": 14, "width": 3, "kind": "door"}, {"id": "d-bath", "offset": 6, "width": 2.5, "kind": "door"}]},
-    {"id": "w-bed2-south", "x1": 0, "y1": 19.75, "x2": 14, "y2": 20.25, "kind": "interior", "openings": [{"id": "d-bed2", "offset": 4, "width": 3, "kind": "door"}]},
-    {"id": "w-bath-west", "x1": 13.75, "y1": 18, "x2": 14.25, "y2": 32, "kind": "interior"},
-    {"id": "w-bath-east", "x1": 21.75, "y1": 18, "x2": 22.25, "y2": 32, "kind": "interior"}
+    {
+      "id": "w-south",
+      "kind": "exterior",
+      "x1": 0,
+      "y1": 0,
+      "x2": 54,
+      "y2": 0.65,
+      "openings": [
+        {
+          "id": "d-front",
+          "kind": "door",
+          "offset": 3.2,
+          "width": 3.6
+        },
+        {
+          "id": "win-study",
+          "kind": "window",
+          "offset": 12.5,
+          "width": 6.5
+        },
+        {
+          "id": "win-guest-s",
+          "kind": "window",
+          "offset": 41.0,
+          "width": 8.0
+        }
+      ]
+    },
+    {
+      "id": "w-north",
+      "kind": "exterior",
+      "x1": 22,
+      "y1": 35.35,
+      "x2": 54,
+      "y2": 36,
+      "openings": [
+        {
+          "id": "win-dining",
+          "kind": "window",
+          "offset": 2.5,
+          "width": 9.0
+        },
+        {
+          "id": "win-primary-n",
+          "kind": "window",
+          "offset": 18.0,
+          "width": 10.0
+        }
+      ]
+    },
+    {
+      "id": "w-terrace-rail",
+      "kind": "glass",
+      "x1": 0,
+      "y1": 35.6,
+      "x2": 22,
+      "y2": 36
+    },
+    {
+      "id": "w-terrace-west",
+      "kind": "glass",
+      "x1": 0,
+      "y1": 26,
+      "x2": 0.4,
+      "y2": 36
+    },
+    {
+      "id": "w-west",
+      "kind": "exterior",
+      "x1": 0,
+      "y1": 0,
+      "x2": 0.65,
+      "y2": 26,
+      "openings": [
+        {
+          "id": "win-gr-w1",
+          "kind": "window",
+          "offset": 10.0,
+          "width": 3.5
+        },
+        {
+          "id": "win-gr-w2",
+          "kind": "window",
+          "offset": 20.0,
+          "width": 3.5
+        }
+      ]
+    },
+    {
+      "id": "w-east",
+      "kind": "exterior",
+      "x1": 53.35,
+      "y1": 0,
+      "x2": 54,
+      "y2": 36,
+      "openings": [
+        {
+          "id": "win-guest-e",
+          "kind": "window",
+          "offset": 2.5,
+          "width": 5.0
+        },
+        {
+          "id": "win-primary-e",
+          "kind": "window",
+          "offset": 23.0,
+          "width": 10.0
+        }
+      ]
+    },
+    {
+      "id": "w-gr-terrace",
+      "kind": "exterior",
+      "x1": 0,
+      "y1": 25.65,
+      "x2": 22,
+      "y2": 26.35,
+      "openings": [
+        {
+          "id": "win-slider",
+          "kind": "window",
+          "offset": 4.0,
+          "width": 14.0
+        }
+      ]
+    },
+    {
+      "id": "w-foyer-study",
+      "kind": "interior",
+      "x1": 9.75,
+      "y1": 0,
+      "x2": 10.25,
+      "y2": 8,
+      "openings": [
+        {
+          "id": "d-study",
+          "kind": "door",
+          "offset": 4.2,
+          "width": 2.8
+        }
+      ]
+    },
+    {
+      "id": "w-foyer-gr",
+      "kind": "interior",
+      "x1": 0,
+      "y1": 7.75,
+      "x2": 22,
+      "y2": 8.25,
+      "openings": [
+        {
+          "id": "o-foyer",
+          "kind": "door",
+          "offset": 2.5,
+          "width": 5.5
+        }
+      ]
+    },
+    {
+      "id": "w-west-center",
+      "kind": "interior",
+      "x1": 21.75,
+      "y1": 0,
+      "x2": 22.25,
+      "y2": 36,
+      "openings": [
+        {
+          "id": "o-gr-kitchen",
+          "kind": "door",
+          "offset": 12.5,
+          "width": 7.5
+        },
+        {
+          "id": "o-gr-dining",
+          "kind": "door",
+          "offset": 23.0,
+          "width": 2.5
+        },
+        {
+          "id": "o-study-gallery",
+          "kind": "door",
+          "offset": 5.5,
+          "width": 3.5
+        }
+      ]
+    },
+    {
+      "id": "w-kitchen-south",
+      "kind": "interior",
+      "x1": 22,
+      "y1": 9.75,
+      "x2": 36,
+      "y2": 10.25,
+      "openings": [
+        {
+          "id": "o-kit-gal",
+          "kind": "door",
+          "offset": 4.5,
+          "width": 5.0
+        }
+      ]
+    },
+    {
+      "id": "w-gallery-south",
+      "kind": "interior",
+      "x1": 22,
+      "y1": 4.75,
+      "x2": 36,
+      "y2": 5.25,
+      "openings": [
+        {
+          "id": "d-pantry",
+          "kind": "door",
+          "offset": 2.5,
+          "width": 2.6
+        },
+        {
+          "id": "d-powder",
+          "kind": "door",
+          "offset": 9.5,
+          "width": 2.5
+        }
+      ]
+    },
+    {
+      "id": "w-pantry-powder",
+      "kind": "interior",
+      "x1": 29.75,
+      "y1": 0,
+      "x2": 30.25,
+      "y2": 5
+    },
+    {
+      "id": "w-center-east",
+      "kind": "interior",
+      "x1": 35.75,
+      "y1": 0,
+      "x2": 36.25,
+      "y2": 36,
+      "openings": [
+        {
+          "id": "d-guest",
+          "kind": "door",
+          "offset": 6.0,
+          "width": 2.8
+        },
+        {
+          "id": "d-primary-entry",
+          "kind": "door",
+          "offset": 21.5,
+          "width": 3.0
+        }
+      ]
+    },
+    {
+      "id": "w-primary-south",
+      "kind": "interior",
+      "x1": 36,
+      "y1": 19.75,
+      "x2": 54,
+      "y2": 20.25,
+      "openings": [
+        {
+          "id": "d-pbath",
+          "kind": "door",
+          "offset": 3.5,
+          "width": 2.8
+        },
+        {
+          "id": "d-closet",
+          "kind": "door",
+          "offset": 12.5,
+          "width": 2.8
+        }
+      ]
+    },
+    {
+      "id": "w-bath-closet",
+      "kind": "interior",
+      "x1": 45.75,
+      "y1": 10,
+      "x2": 46.25,
+      "y2": 20
+    },
+    {
+      "id": "w-guest-north",
+      "kind": "interior",
+      "x1": 36,
+      "y1": 9.75,
+      "x2": 54,
+      "y2": 10.25
+    }
   ],
-  "fixtures": []
+  "fixtures": [
+    {
+      "id": "fx-fp",
+      "kind": "fireplace",
+      "label": "Fireplace",
+      "x": 0.65,
+      "y": 14.2,
+      "w": 1.6,
+      "d": 5.2
+    },
+    {
+      "id": "fx-sofa",
+      "kind": "sofa",
+      "label": "Sectional",
+      "x": 7.5,
+      "y": 11.2,
+      "w": 9.5,
+      "d": 3.2
+    },
+    {
+      "id": "fx-sofa-chaise",
+      "kind": "sofa",
+      "x": 14.2,
+      "y": 14.4,
+      "w": 2.8,
+      "d": 5.5
+    },
+    {
+      "id": "fx-coffee",
+      "kind": "table",
+      "x": 8.8,
+      "y": 15.6,
+      "w": 4.2,
+      "d": 2.6
+    },
+    {
+      "id": "fx-dining-tbl",
+      "kind": "table",
+      "label": "Dining Table",
+      "x": 25.5,
+      "y": 26.2,
+      "w": 7.0,
+      "d": 4.0
+    },
+    {
+      "id": "fx-sideboard",
+      "kind": "counter",
+      "x": 34.0,
+      "y": 25.5,
+      "w": 1.6,
+      "d": 6.5
+    },
+    {
+      "id": "fx-island",
+      "kind": "island",
+      "label": "Island",
+      "x": 25.5,
+      "y": 13.8,
+      "w": 6.5,
+      "d": 3.2
+    },
+    {
+      "id": "fx-kit-counter-e",
+      "kind": "counter",
+      "x": 33.6,
+      "y": 10.5,
+      "w": 2.1,
+      "d": 11.2
+    },
+    {
+      "id": "fx-desk",
+      "kind": "desk",
+      "x": 13.2,
+      "y": 3.2,
+      "w": 5.2,
+      "d": 2.4
+    },
+    {
+      "id": "fx-bookcase",
+      "kind": "counter",
+      "x": 10.4,
+      "y": 0.7,
+      "w": 1.2,
+      "d": 6.2
+    },
+    {
+      "id": "fx-king-bed",
+      "kind": "bed",
+      "label": "King Bed",
+      "x": 45.2,
+      "y": 24.8,
+      "w": 7.6,
+      "d": 6.6
+    },
+    {
+      "id": "fx-ns-n",
+      "kind": "table",
+      "x": 50.6,
+      "y": 31.8,
+      "w": 2.0,
+      "d": 2.0
+    },
+    {
+      "id": "fx-ns-s",
+      "kind": "table",
+      "x": 50.6,
+      "y": 22.4,
+      "w": 2.0,
+      "d": 2.0
+    },
+    {
+      "id": "fx-vanity",
+      "kind": "vanity",
+      "x": 36.4,
+      "y": 10.5,
+      "w": 1.8,
+      "d": 7.0
+    },
+    {
+      "id": "fx-tub",
+      "kind": "tub",
+      "x": 40.5,
+      "y": 11.0,
+      "w": 4.6,
+      "d": 2.8
+    },
+    {
+      "id": "fx-toilet",
+      "kind": "toilet",
+      "x": 43.2,
+      "y": 16.5,
+      "w": 1.6,
+      "d": 2.2
+    },
+    {
+      "id": "fx-guest-bed",
+      "kind": "bed",
+      "x": 46.2,
+      "y": 1.8,
+      "w": 6.8,
+      "d": 5.4
+    },
+    {
+      "id": "fx-terrace-tbl",
+      "kind": "table",
+      "x": 6.5,
+      "y": 29.2,
+      "w": 7.0,
+      "d": 3.2
+    }
+  ]
 }
