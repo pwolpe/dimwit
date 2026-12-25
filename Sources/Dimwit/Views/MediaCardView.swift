@@ -44,12 +44,17 @@ struct EntityMediaCard: View {
             // Photo preview / drag-and-drop zone
             ZStack {
                 if let nsImg = photoImg {
-                    Image(nsImage: nsImg)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
+                    Color.clear
                         .frame(maxWidth: .infinity)
                         .frame(height: 165)
+                        .overlay {
+                            Image(nsImage: nsImg)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .allowsHitTesting(false)
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: 9))
+                        .contentShape(RoundedRectangle(cornerRadius: 9))
                         .overlay(alignment: .bottomTrailing) {
                             HStack(spacing: 5) {
                                 Button {

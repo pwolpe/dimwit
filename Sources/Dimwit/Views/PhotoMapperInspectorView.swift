@@ -455,11 +455,16 @@ struct PhotoMapperInspectorView: View {
         }()
 
         return ZStack(alignment: .topTrailing) {
-            Image(nsImage: item.thumbnail)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
+            Color.clear
                 .frame(width: 34, height: 34)
+                .overlay {
+                    Image(nsImage: item.thumbnail)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .allowsHitTesting(false)
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 5))
+                .contentShape(RoundedRectangle(cornerRadius: 5))
                 .opacity(item.outcome == .skipped || item.outcome == .ignoredDuplicate ? 0.45 : 1.0)
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(borderColor, lineWidth: isCurrent ? 2 : 1).allowsHitTesting(false))
 

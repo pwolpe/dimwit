@@ -763,12 +763,17 @@ private struct ZoneInspectorView: View {
                                     startWithPhoto: true
                                 )
                             } label: {
-                                Image(nsImage: img)
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fill)
+                                Color.clear
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 120)
+                                    .overlay {
+                                        Image(nsImage: img)
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fill)
+                                            .allowsHitTesting(false)
+                                    }
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .contentShape(RoundedRectangle(cornerRadius: 8))
                                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
                             }
                             .buttonStyle(.plain)
@@ -1652,12 +1657,17 @@ private struct KeypadInspectorView: View {
                                     startWithPhoto: true
                                 )
                             } label: {
-                                Image(nsImage: img)
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fill)
+                                Color.clear
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 130)
+                                    .overlay {
+                                        Image(nsImage: img)
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fill)
+                                            .allowsHitTesting(false)
+                                    }
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .contentShape(RoundedRectangle(cornerRadius: 8))
                                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
                             }
                             .buttonStyle(.plain)
