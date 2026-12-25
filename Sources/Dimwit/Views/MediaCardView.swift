@@ -106,7 +106,7 @@ struct EntityMediaCard: View {
                             .stroke(
                                 isDropTargeted ? Color.cyan : Color.white.opacity(0.14),
                                 style: StrokeStyle(lineWidth: 1, dash: [5, 4])
-                            )
+                            ).allowsHitTesting(false)
                     )
                 }
             }

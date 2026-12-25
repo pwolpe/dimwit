@@ -157,7 +157,7 @@ struct EngravingEditorView: View {
                                     .font(.caption)
                                     .frame(width: 28, height: 22)
                                     .background(bgColor, in: RoundedRectangle(cornerRadius: 5))
-                                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(strokeColor, lineWidth: 1))
+                                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(strokeColor, lineWidth: 1).allowsHitTesting(false))
                                     .foregroundStyle(fgColor)
                             }
                             .buttonStyle(.plain)
@@ -189,7 +189,7 @@ struct EngravingEditorView: View {
                                     .padding(.horizontal, 7)
                                     .frame(height: 22)
                                     .background(bgColor, in: RoundedRectangle(cornerRadius: 5))
-                                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(strokeColor, lineWidth: 1))
+                                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(strokeColor, lineWidth: 1).allowsHitTesting(false))
                                     .foregroundStyle(fgColor)
                             }
                             .buttonStyle(.plain)
@@ -225,7 +225,7 @@ struct EngravingEditorView: View {
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 .frame(width: 24, height: 22)
                                 .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
-                                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.white.opacity(0.12), lineWidth: 0.8))
+                                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.white.opacity(0.12), lineWidth: 0.8).allowsHitTesting(false))
                         }
                         .buttonStyle(.plain)
                     }
@@ -263,7 +263,7 @@ struct EngravingEditorView: View {
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 26)
                                 .background(noneSelected ? Color.cyan.opacity(0.26) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(noneSelected ? Color.cyan : Color.white.opacity(0.10), lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(noneSelected ? Color.cyan : Color.white.opacity(0.10), lineWidth: 1).allowsHitTesting(false))
                         }
                         .buttonStyle(.plain)
                         .help("No icon")
@@ -285,7 +285,7 @@ struct EngravingEditorView: View {
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 26)
                                     .background(bgColor, in: RoundedRectangle(cornerRadius: 6))
-                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(strokeColor, lineWidth: 1))
+                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(strokeColor, lineWidth: 1).allowsHitTesting(false))
                                     .foregroundStyle(fgColor)
                             }
                             .buttonStyle(.plain)
@@ -348,7 +348,7 @@ struct EngravingEditorView: View {
                 .frame(height: 46)
                 .overlay(
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .stroke(finish.subtleDivider, lineWidth: 1)
+                        .stroke(finish.subtleDivider, lineWidth: 1).allowsHitTesting(false)
                 )
                 .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
 

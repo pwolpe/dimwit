@@ -113,7 +113,7 @@ struct PhotoMapperInspectorView: View {
                                 .frame(maxHeight: 225)
                                 .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
 
                             // Duplicate Warning Banner
                             if let dupOf = item.duplicateOfFilename {
@@ -138,7 +138,7 @@ struct PhotoMapperInspectorView: View {
                                 }
                                 .padding(9)
                                 .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.40), lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.40), lineWidth: 1).allowsHitTesting(false))
                             }
 
                             // Non-Lutron Photo Warning
@@ -180,7 +180,7 @@ struct PhotoMapperInspectorView: View {
                                     .padding(10)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(Color.cyan.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
-                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.cyan.opacity(0.50), lineWidth: 1))
+                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.cyan.opacity(0.50), lineWidth: 1).allowsHitTesting(false))
 
                                     if isAlreadyPinned {
                                         Button("Already on Plan — Save Photo & Color Only") {
@@ -402,7 +402,7 @@ struct PhotoMapperInspectorView: View {
                         Circle()
                             .fill(f.swatchColor)
                             .frame(width: 15, height: 15)
-                            .overlay(Circle().stroke(strokeCol, lineWidth: isSelected ? 2.2 : 0.9))
+                            .overlay(Circle().stroke(strokeCol, lineWidth: isSelected ? 2.2 : 0.9).allowsHitTesting(false))
                     }
                     .buttonStyle(.plain)
                     .help(f.rawValue)
@@ -415,7 +415,7 @@ struct PhotoMapperInspectorView: View {
         }
         .padding(10)
         .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.09), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.09), lineWidth: 1).allowsHitTesting(false))
     }
 
     private func setSelectedWallbox(_ wbId: String, at index: Int) {
@@ -461,7 +461,7 @@ struct PhotoMapperInspectorView: View {
                 .frame(width: 34, height: 34)
                 .clipShape(RoundedRectangle(cornerRadius: 5))
                 .opacity(item.outcome == .skipped || item.outcome == .ignoredDuplicate ? 0.45 : 1.0)
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(borderColor, lineWidth: isCurrent ? 2 : 1))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(borderColor, lineWidth: isCurrent ? 2 : 1).allowsHitTesting(false))
 
             if case .placed = item.outcome {
                 Image(systemName: "checkmark.circle.fill")

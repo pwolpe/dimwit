@@ -75,7 +75,7 @@ private struct EmptyInspectorView: View {
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2.5)
                                     .background(Color.amberAccent.opacity(0.16), in: Capsule())
-                                    .overlay(Capsule().stroke(Color.amberAccent.opacity(0.45), lineWidth: 1))
+                                    .overlay(Capsule().stroke(Color.amberAccent.opacity(0.45), lineWidth: 1).allowsHitTesting(false))
                                     .foregroundStyle(.amberAccent)
                             }
                         }
@@ -137,7 +137,7 @@ private struct EmptyInspectorView: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 7)
                                     .background(Color.mint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.mint.opacity(0.24), lineWidth: 1))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.mint.opacity(0.24), lineWidth: 1).allowsHitTesting(false))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -168,7 +168,7 @@ private struct EmptyInspectorView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
                                 .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     appState.selection = .zone(z.href)
@@ -189,7 +189,7 @@ private struct EmptyInspectorView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
                                 .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.28), lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.28), lineWidth: 1).allowsHitTesting(false))
                             }
                         }
                     }
@@ -241,7 +241,7 @@ private struct EmptyInspectorView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                         .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.07), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.07), lineWidth: 1).allowsHitTesting(false))
                     } else {
                         TimelineView(.periodic(from: .now, by: 15)) { context in
                             VStack(spacing: 5) {
@@ -284,7 +284,7 @@ private struct EmptyInspectorView: View {
                                         .padding(.horizontal, 9)
                                         .padding(.vertical, 7)
                                         .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
-                                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.06), lineWidth: 1))
+                                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.06), lineWidth: 1).allowsHitTesting(false))
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -745,7 +745,7 @@ private struct ZoneInspectorView: View {
                 }
                 .padding(12)
                 .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.09), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.09), lineWidth: 1).allowsHitTesting(false))
 
                 // Linked Lights Card (automatic mismatch detection + quiet Combines line + Unlink!)
                 linkedLightSection
@@ -769,7 +769,7 @@ private struct ZoneInspectorView: View {
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 120)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
                             }
                             .buttonStyle(.plain)
                             .help("Click to view full photo")
@@ -918,7 +918,7 @@ private struct ZoneInspectorView: View {
                                 }
                                 .padding(8)
                                 .background(Color.green.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.green.opacity(0.28), lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.green.opacity(0.28), lineWidth: 1).allowsHitTesting(false))
                             }
                             .buttonStyle(.plain)
                         }
@@ -956,7 +956,7 @@ private struct ZoneInspectorView: View {
                                 .background(Color.green.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8)
-                                        .stroke(Color.green.opacity(0.28), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                        .stroke(Color.green.opacity(0.28), style: StrokeStyle(lineWidth: 1, dash: [4, 3])).allowsHitTesting(false)
                                 )
                             }
                             .buttonStyle(.plain)
@@ -1016,7 +1016,7 @@ private struct ZoneInspectorView: View {
                             }
                             .padding(9)
                             .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.07), lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.07), lineWidth: 1).allowsHitTesting(false))
                         }
                     }
                 }
@@ -1087,7 +1087,7 @@ private struct ZoneInspectorView: View {
             }
             .padding(9)
             .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(mismatch != nil ? Color.orange.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(mismatch != nil ? Color.orange.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
         }
         .buttonStyle(.plain)
     }
@@ -1171,7 +1171,7 @@ private struct ZoneInspectorView: View {
             }
             .padding(10)
             .background(group.swiftColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(group.swiftColor.opacity(0.35), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(group.swiftColor.opacity(0.35), lineWidth: 1).allowsHitTesting(false))
         } else if !candidates.isEmpty {
             HStack(spacing: 8) {
                 Image(systemName: "infinity")
@@ -1206,7 +1206,7 @@ private struct ZoneInspectorView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.amberAccent.opacity(0.28), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.amberAccent.opacity(0.28), lineWidth: 1).allowsHitTesting(false))
         }
     }
 }
@@ -1464,7 +1464,7 @@ private struct KeypadInspectorView: View {
                                                 Circle().stroke(
                                                     wallFinish == f ? Color.cyan : Color.white.opacity(0.28),
                                                     lineWidth: wallFinish == f ? 1.8 : 0.8
-                                                )
+                                                ).allowsHitTesting(false)
                                             )
                                     }
                                     .buttonStyle(.plain)
@@ -1518,7 +1518,7 @@ private struct KeypadInspectorView: View {
                     }
                     .padding(10)
                     .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
-                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.cyan.opacity(0.25), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.cyan.opacity(0.25), lineWidth: 1).allowsHitTesting(false))
                 }
 
                 // 3. Local Load (for Maestro Wall Dimmers & Hybrid Keypads)
@@ -1597,7 +1597,7 @@ private struct KeypadInspectorView: View {
                                 }
                                 .padding(8)
                                 .background(Color.green.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.green.opacity(0.28), lineWidth: 1))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.green.opacity(0.28), lineWidth: 1).allowsHitTesting(false))
                             }
                         }
                     }
@@ -1658,7 +1658,7 @@ private struct KeypadInspectorView: View {
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 130)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1713,7 +1713,7 @@ private struct KeypadInspectorView: View {
                                         Circle().stroke(
                                             currentFinish == f ? Color.cyan : Color.white.opacity(0.28),
                                             lineWidth: currentFinish == f ? 2.2 : 0.9
-                                        )
+                                        ).allowsHitTesting(false)
                                     )
                             }
                             .buttonStyle(.plain)
@@ -1732,7 +1732,7 @@ private struct KeypadInspectorView: View {
         }
         .padding(10)
         .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
     }
 }
 
@@ -1800,7 +1800,7 @@ private struct OccupancySensorEditorView: View {
                             )
                         )
                         .frame(width: 62, height: 62)
-                        .overlay(Circle().stroke(ringColor, lineWidth: isOccupied ? 2.5 : 1.2))
+                        .overlay(Circle().stroke(ringColor, lineWidth: isOccupied ? 2.5 : 1.2).allowsHitTesting(false))
                         .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
 
                     Circle()
@@ -1843,7 +1843,7 @@ private struct OccupancySensorEditorView: View {
             }
             .padding(11)
             .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 11))
-            .overlay(RoundedRectangle(cornerRadius: 11).stroke(ringColor.opacity(0.35), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 11).stroke(ringColor.opacity(0.35), lineWidth: 1).allowsHitTesting(false))
 
             // Direct RA3 Preset Editor for Motion Detected & Room Empties!
             if let presetHref = activePresetHref {
@@ -2093,7 +2093,7 @@ extension KeypadInspectorView {
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
             .background(group.swiftColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(group.swiftColor.opacity(0.45), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(group.swiftColor.opacity(0.45), lineWidth: 1).allowsHitTesting(false))
         } else if !candidates.isEmpty {
             HStack(spacing: 6) {
                 Image(systemName: "infinity")
@@ -2124,7 +2124,7 @@ extension KeypadInspectorView {
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
             .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.cyan.opacity(0.28), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.cyan.opacity(0.28), lineWidth: 1).allowsHitTesting(false))
         }
     }
 }
@@ -2204,7 +2204,7 @@ private struct SelectedButtonDirectEditor: View {
                                             Circle().stroke(
                                                 finish == f ? Color.cyan : Color.white.opacity(0.28),
                                                 lineWidth: finish == f ? 2.0 : 0.8
-                                            )
+                                            ).allowsHitTesting(false)
                                         )
                                 }
                                 .buttonStyle(.plain)
@@ -2331,7 +2331,7 @@ private struct SelectedButtonDirectEditor: View {
                 }
                 .padding(12)
                 .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
             } else {
                 // Clean compact button controls when embedded below a Multi-Gang Wallplate (or Phantom keypad)
                 VStack(alignment: .leading, spacing: 8) {
@@ -2411,7 +2411,7 @@ private struct SelectedButtonDirectEditor: View {
                 }
                 .padding(9)
                 .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
             }
 
             // Full-width linked peers / drift banner ONLY when linked or drifted
@@ -2618,7 +2618,7 @@ private struct SelectedButtonDirectEditor: View {
                                             .padding(.horizontal, 9)
                                             .padding(.vertical, 5)
                                             .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
-                                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.08), lineWidth: 0.7))
+                                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.08), lineWidth: 0.7).allowsHitTesting(false))
                                         }
                                     }
                                 }
@@ -2770,7 +2770,7 @@ private struct SelectedButtonDirectEditor: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.35), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.35), lineWidth: 1).allowsHitTesting(false))
         } else if !missingOffZones.isEmpty && missingOffZones.count <= 15 {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -2800,7 +2800,7 @@ private struct SelectedButtonDirectEditor: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
             .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.35), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.35), lineWidth: 1).allowsHitTesting(false))
         }
     }
 
@@ -2835,7 +2835,7 @@ private struct SelectedButtonDirectEditor: View {
         .padding(7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.orange.opacity(0.24), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.orange.opacity(0.24), lineWidth: 1).allowsHitTesting(false))
     }
 
     @ViewBuilder
@@ -3032,7 +3032,7 @@ private struct SelectedButtonDirectEditor: View {
             }
             .padding(8)
             .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.40), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.40), lineWidth: 1).allowsHitTesting(false))
         } else if !linkedPeers.isEmpty {
             let myPtr = appState.pointer(for: button.href, slot: activeSlot)
             let myBeh = myPtr.flatMap { appState.behaviorById[$0.behaviorId] }
@@ -3136,7 +3136,7 @@ private struct SelectedButtonDirectEditor: View {
             }
             .padding(8)
             .background(Color.purple.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.purple.opacity(0.35), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.purple.opacity(0.35), lineWidth: 1).allowsHitTesting(false))
         } else if !otherKeypads.isEmpty {
             HStack(spacing: 6) {
                 Image(systemName: "infinity")
@@ -3396,7 +3396,7 @@ private struct DirectLightSliderRow: View {
         .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
         .overlay(
             RoundedRectangle(cornerRadius: 7)
-                .stroke(rowStroke, lineWidth: isPulsing ? 1.4 : 1)
+                .stroke(rowStroke, lineWidth: isPulsing ? 1.4 : 1).allowsHitTesting(false)
         )
     }
 }
@@ -3453,7 +3453,7 @@ private struct LinkedButtonsInspectorView: View {
                                 .fill(Color(hex: hex))
                                 .frame(width: 16, height: 16)
                                 .overlay(
-                                    Circle().stroke(Color.white, lineWidth: draft.colorHex == hex ? 2.0 : 0)
+                                    Circle().stroke(Color.white, lineWidth: draft.colorHex == hex ? 2.0 : 0).allowsHitTesting(false)
                                 )
                                 .onTapGesture {
                                     draft.colorHex = hex
@@ -3916,7 +3916,7 @@ private struct RoomInspectorView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
                 }
 
                 // 3. Lights
@@ -4163,7 +4163,7 @@ private struct RoomLightRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(cardBorder, lineWidth: (isPulsing || isPinningThis) ? 1.4 : 1))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(cardBorder, lineWidth: (isPulsing || isPinningThis) ? 1.4 : 1).allowsHitTesting(false))
         .onHover { isHovered = $0 }
     }
 }
@@ -4299,7 +4299,7 @@ private struct RoomWallboxRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(cardBorder, lineWidth: (isFlashing || isPinningThis) ? 1.4 : 1))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(cardBorder, lineWidth: (isFlashing || isPinningThis) ? 1.4 : 1).allowsHitTesting(false))
         .contentShape(RoundedRectangle(cornerRadius: 9))
         .onHover { isHovered = $0 }
         .onTapGesture {
@@ -4501,7 +4501,7 @@ private struct LadderScaleSheet: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .background(Color.white.opacity(row.enabled ? 0.05 : 0.02), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
                     }
                 }
             }
@@ -4674,7 +4674,7 @@ struct ColdStartCalibrationSheet: View {
             }
             .padding(12)
             .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
 
             // Main Stage Card
             switch phase {
@@ -4746,7 +4746,7 @@ struct ColdStartCalibrationSheet: View {
                 .frame(maxWidth: .infinity)
                 .padding(18)
                 .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.amberAccent.opacity(0.28), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.amberAccent.opacity(0.28), lineWidth: 1).allowsHitTesting(false))
 
             case .done(let minimum):
                 let safeCushion = min(60, minimum + 1)
@@ -4783,7 +4783,7 @@ struct ColdStartCalibrationSheet: View {
                 .frame(maxWidth: .infinity)
                 .padding(18)
                 .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.green.opacity(0.30), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.green.opacity(0.30), lineWidth: 1).allowsHitTesting(false))
             }
 
             // Compact step history chips

@@ -58,7 +58,7 @@ struct ConnectionsMapView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(Color.white.opacity(0.06), in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.9))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.9).allowsHitTesting(false))
                 }
                 .buttonStyle(.plain)
                 .help("Open a printable HTML cheat sheet of every keypad & button")
@@ -280,7 +280,7 @@ struct ConnectionsMapView: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: [4, 4])).allowsHitTesting(false))
     }
 
     private func linkedBehaviorRow(_ beh: LightingBehavior) -> some View {
@@ -313,7 +313,7 @@ struct ConnectionsMapView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(isSelected ? beh.swiftColor.opacity(0.18) : Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(isSelected ? beh.swiftColor : beh.swiftColor.opacity(0.35), lineWidth: isSelected ? 1.5 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(isSelected ? beh.swiftColor : beh.swiftColor.opacity(0.35), lineWidth: isSelected ? 1.5 : 1).allowsHitTesting(false))
         }
         .buttonStyle(.plain)
     }
@@ -408,7 +408,7 @@ struct ConnectionsMapView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5.5)
                         .background(isSelectedBtn ? Color.cyan.opacity(0.20) : Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(isSelectedBtn ? Color.cyan : Color.clear, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(isSelectedBtn ? Color.cyan : Color.clear, lineWidth: 1).allowsHitTesting(false))
                     }
                     .buttonStyle(.plain)
                 }
@@ -418,7 +418,7 @@ struct ConnectionsMapView: View {
         .background(isTwin ? Color.cyan.opacity(0.06) : Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
         .overlay(
             RoundedRectangle(cornerRadius: 11)
-                .stroke(isCardSelected ? accent : (isTwin ? accent.opacity(0.45) : Color.white.opacity(0.09)), lineWidth: isCardSelected ? 1.5 : 1)
+                .stroke(isCardSelected ? accent : (isTwin ? accent.opacity(0.45) : Color.white.opacity(0.09)), lineWidth: isCardSelected ? 1.5 : 1).allowsHitTesting(false)
         )
     }
 
@@ -517,7 +517,7 @@ struct ConnectionsMapView: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
                             .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 9))
-                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.07), lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.07), lineWidth: 1).allowsHitTesting(false))
                         }
                         .buttonStyle(.plain)
                     }
@@ -643,7 +643,7 @@ struct ConnectionsMapView: View {
         }
         .padding(14)
         .background(Color(red: 0.115, green: 0.125, blue: 0.152), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.10), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.10), lineWidth: 1).allowsHitTesting(false))
     }
 
     private func roomImpactCard(_ impact: BlastRadiusRoomImpact) -> some View {
@@ -758,7 +758,7 @@ struct ConnectionsMapView: View {
         .background(Color(red: 0.115, green: 0.125, blue: 0.15), in: RoundedRectangle(cornerRadius: 11))
         .overlay(
             RoundedRectangle(cornerRadius: 11)
-                .stroke(isExpanded ? accent.opacity(0.65) : accent.opacity(0.24), lineWidth: isExpanded ? 1.3 : 1)
+                .stroke(isExpanded ? accent.opacity(0.65) : accent.opacity(0.24), lineWidth: isExpanded ? 1.3 : 1).allowsHitTesting(false)
         )
     }
 
@@ -835,7 +835,7 @@ struct ConnectionsMapView: View {
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color(red: 0.115, green: 0.125, blue: 0.15), in: RoundedRectangle(cornerRadius: 11))
-                        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.09), lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.09), lineWidth: 1).allowsHitTesting(false))
                     }
                     .buttonStyle(.plain)
                 }
@@ -983,10 +983,10 @@ private struct BlastRadiusMiniPlanView: View {
             }
             .frame(height: 210)
             .background(Color(red: 0.072, green: 0.082, blue: 0.102), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
         }
         .padding(12)
         .background(Color(red: 0.11, green: 0.12, blue: 0.145), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
     }
 }

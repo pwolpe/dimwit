@@ -100,7 +100,7 @@ struct DriftSheetView: View {
                             }
                             .padding(12)
                             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.cyan.opacity(0.4), lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.cyan.opacity(0.4), lineWidth: 1).allowsHitTesting(false))
                         }
 
                         // 2. Shared Scene Drifts
@@ -159,7 +159,7 @@ struct DriftSheetView: View {
                             }
                             .padding(12)
                             .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.35), lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.35), lineWidth: 1).allowsHitTesting(false))
                         }
                     }
                 }

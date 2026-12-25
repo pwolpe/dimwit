@@ -432,7 +432,7 @@ struct FloorPlanCanvasView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().stroke(Color.cyan.opacity(0.45), lineWidth: 1))
+                            .overlay(Capsule().stroke(Color.cyan.opacity(0.45), lineWidth: 1).allowsHitTesting(false))
                             .shadow(color: .black.opacity(0.35), radius: 8)
 
                             Spacer()
@@ -469,7 +469,7 @@ struct FloorPlanCanvasView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(evt.accentColor.opacity(0.45), lineWidth: 1))
+                        .overlay(Capsule().stroke(evt.accentColor.opacity(0.45), lineWidth: 1).allowsHitTesting(false))
                         .shadow(color: .black.opacity(0.35), radius: 8)
                         .padding(.top, 14)
                         .transition(.opacity.combined(with: .move(edge: .top)))
@@ -502,7 +502,7 @@ struct FloorPlanCanvasView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.cyan.opacity(0.75), lineWidth: 1.4))
+                        .overlay(Capsule().stroke(Color.cyan.opacity(0.75), lineWidth: 1.4).allowsHitTesting(false))
                         .shadow(radius: 12)
                         .padding(.top, 14)
                         Spacer()
@@ -543,7 +543,7 @@ struct FloorPlanCanvasView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.cyan.opacity(0.65), lineWidth: 1.2))
+                        .overlay(Capsule().stroke(Color.cyan.opacity(0.65), lineWidth: 1.2).allowsHitTesting(false))
                         .shadow(radius: 10)
                         .padding(.top, 14)
                         Spacer()
@@ -579,7 +579,7 @@ struct FloorPlanCanvasView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.amberAccent.opacity(0.65), lineWidth: 1.2))
+                        .overlay(Capsule().stroke(Color.amberAccent.opacity(0.65), lineWidth: 1.2).allowsHitTesting(false))
                         .shadow(radius: 10)
                         .padding(.top, 14)
                         Spacer()
@@ -607,7 +607,7 @@ struct FloorPlanCanvasView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.amberAccent.opacity(0.6), lineWidth: 1))
+                        .overlay(Capsule().stroke(Color.amberAccent.opacity(0.6), lineWidth: 1).allowsHitTesting(false))
                         .shadow(radius: 10)
                         .padding(.top, 14)
                         Spacer()
@@ -631,7 +631,7 @@ struct FloorPlanCanvasView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.amberAccent.opacity(0.6), lineWidth: 1))
+                        .overlay(Capsule().stroke(Color.amberAccent.opacity(0.6), lineWidth: 1).allowsHitTesting(false))
                         .shadow(radius: 10)
                         .padding(.top, 14)
                         Spacer()
@@ -658,7 +658,7 @@ struct FloorPlanCanvasView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.cyan.opacity(0.65), lineWidth: 1.2))
+                        .overlay(Capsule().stroke(Color.cyan.opacity(0.65), lineWidth: 1.2).allowsHitTesting(false))
                         .shadow(radius: 10)
                         .padding(.top, 14)
                         Spacer()
@@ -778,7 +778,7 @@ struct FloorPlanCanvasView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
 
                         Spacer()
 
@@ -802,7 +802,7 @@ struct FloorPlanCanvasView: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 3.5)
                         .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
                         .help("Filter which pins are highlighted on the floor plan")
                     }
                     .padding(14)
@@ -1000,7 +1000,7 @@ struct FloorPlanCanvasView: View {
                 Capsule().stroke(
                     session.activeDeviceHref != nil ? Color.cyan.opacity(0.75) : Color.amberAccent.opacity(0.75),
                     lineWidth: 1.4
-                )
+                ).allowsHitTesting(false)
             )
             .shadow(radius: 12)
             .padding(.top, 14)
@@ -1847,7 +1847,7 @@ private struct FixturePinView: View {
                         Circle()
                             .fill(baseFill)
                             .frame(width: dotSize, height: dotSize)
-                            .overlay(Circle().stroke(borderCol, lineWidth: bw))
+                            .overlay(Circle().stroke(borderCol, lineWidth: bw).allowsHitTesting(false))
                             .shadow(color: isOn ? glowColor.opacity(isActive ? 0.50 : 0.25) : .clear, radius: isActive ? 4 : 1.5)
                         // Subtle bright filament center when lit
                         if isOn {
@@ -1889,7 +1889,7 @@ private struct FixturePinView: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(Color.black.opacity(0.84), in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.6))
+                    .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.6).allowsHitTesting(false))
                     .fixedSize()
                 }
             }
@@ -1940,7 +1940,7 @@ private struct FloorPlanKeypadButtonBar: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.cyan.opacity(0.35), lineWidth: 1))
+        .overlay(Capsule().stroke(Color.cyan.opacity(0.35), lineWidth: 1).allowsHitTesting(false))
         .shadow(color: .black.opacity(0.45), radius: 12)
     }
 
@@ -1980,7 +1980,7 @@ private struct FloorPlanKeypadButtonBar: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
         .background(bgColor, in: Capsule())
-        .overlay(Capsule().stroke(strokeColor, lineWidth: strokeW))
+        .overlay(Capsule().stroke(strokeColor, lineWidth: strokeW).allowsHitTesting(false))
         .contentShape(Capsule())
         .onTapGesture {
             appState.selectedButtonHref = btn.href
@@ -2099,7 +2099,7 @@ private struct HoverXRayCardView: View {
         .padding(.vertical, 10)
         .frame(maxWidth: 420, alignment: .leading)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(accentColor.opacity(0.45), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(accentColor.opacity(0.45), lineWidth: 1).allowsHitTesting(false))
         .shadow(color: .black.opacity(0.45), radius: 12)
     }
 }
@@ -2197,7 +2197,7 @@ private struct KeypadPinView: View {
                         Circle()
                             .fill(bodyFill)
                             .frame(width: dia, height: dia)
-                            .overlay(Circle().stroke(bodyStroke, lineWidth: strokeW))
+                            .overlay(Circle().stroke(bodyStroke, lineWidth: strokeW).allowsHitTesting(false))
                             .overlay(
                                 Image(systemName: "figure.walk.motion")
                                     .font(.system(size: isActive ? 8.5 : (isZoomedIn ? 7 : 5.5), weight: .bold))
@@ -2241,7 +2241,7 @@ private struct KeypadPinView: View {
                                     style: isHiddenBank && !isActive
                                         ? StrokeStyle(lineWidth: 0.9, dash: [2.5, 2])
                                         : StrokeStyle(lineWidth: strokeW)
-                                )
+                                ).allowsHitTesting(false)
                         )
                         .shadow(color: shadowColor, radius: isActive ? 5 : 0)
                     } else {
@@ -2252,7 +2252,7 @@ private struct KeypadPinView: View {
                             .frame(width: w, height: h)
                             .overlay(
                                 RoundedRectangle(cornerRadius: isActive ? 4 : 2.5)
-                                    .stroke(bodyStroke, lineWidth: strokeW)
+                                    .stroke(bodyStroke, lineWidth: strokeW).allowsHitTesting(false)
                             )
                             .overlay {
                                 if isActive {
@@ -2283,7 +2283,7 @@ private struct KeypadPinView: View {
                         Circle()
                             .fill(Color.orange)
                             .frame(width: 7, height: 7)
-                            .overlay(Circle().stroke(Color.black, lineWidth: 1))
+                            .overlay(Circle().stroke(Color.black, lineWidth: 1).allowsHitTesting(false))
                             .offset(x: 3, y: -3)
                     } else if isActive && isMirrored {
                         Text("∞")
@@ -2303,7 +2303,7 @@ private struct KeypadPinView: View {
                         Circle()
                             .fill(firstColor)
                             .frame(width: 6.5, height: 6.5)
-                            .overlay(Circle().stroke(Color.black, lineWidth: 1))
+                            .overlay(Circle().stroke(Color.black, lineWidth: 1).allowsHitTesting(false))
                             .offset(x: 3, y: -3)
                     }
                 }
@@ -2323,7 +2323,7 @@ private struct KeypadPinView: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(Color.black.opacity(0.85), in: Capsule())
-                        .overlay(Capsule().stroke(baseAccent.opacity(0.55), lineWidth: 0.7))
+                        .overlay(Capsule().stroke(baseAccent.opacity(0.55), lineWidth: 0.7).allowsHitTesting(false))
                         .fixedSize()
                 }
             }

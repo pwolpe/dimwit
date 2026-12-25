@@ -72,7 +72,7 @@ struct SidebarView: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(isSearching ? Color.cyan.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 1)
+                    .stroke(isSearching ? Color.cyan.opacity(0.45) : Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false)
             )
             .padding(.horizontal, 10)
             .padding(.top, 10)
@@ -762,7 +762,7 @@ private struct SidebarMultiGangGroupView: View {
             .padding(.horizontal, 3)
             .padding(.vertical, 2.5)
             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
-            .overlay(RoundedRectangle(cornerRadius: 3).stroke(accent.opacity(isSelected ? 0.9 : 0.35), lineWidth: 0.8))
+            .overlay(RoundedRectangle(cornerRadius: 3).stroke(accent.opacity(isSelected ? 0.9 : 0.35), lineWidth: 0.8).allowsHitTesting(false))
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {

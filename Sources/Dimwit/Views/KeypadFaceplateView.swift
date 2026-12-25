@@ -285,7 +285,7 @@ struct KeypadFaceplateView: View {
                         .fill(finish.plateBackground)
                         .overlay(
                             RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                .stroke(Color.black.opacity(0.26), lineWidth: 0.9)
+                                .stroke(Color.black.opacity(0.26), lineWidth: 0.9).allowsHitTesting(false)
                         )
                     picoShellContent(width: innerW, height: innerH)
                 }
@@ -296,7 +296,7 @@ struct KeypadFaceplateView: View {
                         .fill(finish.insertBackground)
                         .overlay(
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .stroke(finish.bezelGroove, lineWidth: 1.0)
+                                .stroke(finish.bezelGroove, lineWidth: 1.0).allowsHitTesting(false)
                         )
 
                     hardwareInnerLayout(width: innerW - 3, height: innerH - 3)
@@ -311,7 +311,7 @@ struct KeypadFaceplateView: View {
                     .frame(width: plateWidth, height: plateHeight)
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(finish.plateBorder, lineWidth: 1)
+                            .stroke(finish.plateBorder, lineWidth: 1).allowsHitTesting(false)
                     )
                     .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
 
@@ -322,7 +322,7 @@ struct KeypadFaceplateView: View {
                             .fill(finish.plateBackground)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                    .stroke(finish.bezelGroove, lineWidth: 1.0)
+                                    .stroke(finish.bezelGroove, lineWidth: 1.0).allowsHitTesting(false)
                             )
                         picoShellContent(width: innerW, height: innerH)
                     }
@@ -333,7 +333,7 @@ struct KeypadFaceplateView: View {
                             .fill(finish.insertBackground)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                    .stroke(finish.bezelGroove, lineWidth: 1.0)
+                                    .stroke(finish.bezelGroove, lineWidth: 1.0).allowsHitTesting(false)
                             )
 
                         hardwareInnerLayout(width: innerW - 3, height: innerH - 3)
@@ -428,7 +428,7 @@ struct KeypadFaceplateView: View {
                         .fill(finish.buttonFill)
                         .overlay(
                             RoundedRectangle(cornerRadius: 2.0, style: .continuous)
-                                .stroke(finish.subtleDivider, lineWidth: 0.65)
+                                .stroke(finish.subtleDivider, lineWidth: 0.65).allowsHitTesting(false)
                         )
 
                     if isSwitchOnly {
@@ -465,7 +465,7 @@ struct KeypadFaceplateView: View {
                         ZStack {
                             RoundedRectangle(cornerRadius: 1.5)
                                 .fill(finish.buttonFill)
-                                .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(finish.subtleDivider, lineWidth: 0.55))
+                                .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(finish.subtleDivider, lineWidth: 0.55).allowsHitTesting(false))
                             Image(systemName: "chevron.up")
                                 .font(.system(size: 6, weight: .bold))
                                 .foregroundStyle(finish.textColor.opacity(0.65))
@@ -481,7 +481,7 @@ struct KeypadFaceplateView: View {
                         ZStack {
                             RoundedRectangle(cornerRadius: 1.5)
                                 .fill(finish.buttonFill)
-                                .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(finish.subtleDivider, lineWidth: 0.55))
+                                .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(finish.subtleDivider, lineWidth: 0.55).allowsHitTesting(false))
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 6, weight: .bold))
                                 .foregroundStyle(finish.textColor.opacity(0.65))
@@ -699,7 +699,7 @@ struct KeypadFaceplateView: View {
                         .stroke(
                             isPressedLive ? Color.cyan : (isSelected ? Color.cyan : finish.subtleDivider),
                             lineWidth: (isSelected || isPressedLive) ? 1.4 : 0.55
-                        )
+                        ).allowsHitTesting(false)
                 )
 
             switch style {
@@ -895,7 +895,7 @@ struct KeypadFaceplateView: View {
                 .fill(fillGradient)
                 .overlay(
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .stroke(strokeColor, lineWidth: (isSelected || isPressedLive) ? 1.5 : 0.65)
+                        .stroke(strokeColor, lineWidth: (isSelected || isPressedLive) ? 1.5 : 0.65).allowsHitTesting(false)
                 )
 
             Image(systemName: symbol)
@@ -958,7 +958,7 @@ struct KeypadFaceplateView: View {
         return ZStack(alignment: isUpperLeft ? .topLeading : .bottomTrailing) {
             shape
                 .fill(fillGrad)
-                .overlay(shape.stroke(strokeColor, lineWidth: (isSelected || isPressedLive) ? 1.4 : 0.65))
+                .overlay(shape.stroke(strokeColor, lineWidth: (isSelected || isPressedLive) ? 1.4 : 0.65).allowsHitTesting(false))
 
             PicoOutlineTriangle(pointingUp: isUpperLeft)
                 .stroke(iconColor, style: StrokeStyle(lineWidth: 1.0, lineJoin: .round))
@@ -1023,7 +1023,7 @@ struct KeypadFaceplateView: View {
                     Circle().stroke(
                         (isSelected || isPressedLive) ? Color.cyan : finish.subtleDivider,
                         lineWidth: (isSelected || isPressedLive) ? 1.6 : 0.75
-                    )
+                    ).allowsHitTesting(false)
                 )
                 .shadow(color: Color.black.opacity(0.18), radius: 1.5, y: 0.7)
             if syncState.behaviorId != nil {
@@ -1053,7 +1053,7 @@ struct KeypadFaceplateView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 1.8, style: .continuous)
                     .fill(finish.buttonFill)
-                    .overlay(RoundedRectangle(cornerRadius: 1.8).stroke(finish.subtleDivider, lineWidth: 0.55))
+                    .overlay(RoundedRectangle(cornerRadius: 1.8).stroke(finish.subtleDivider, lineWidth: 0.55).allowsHitTesting(false))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 7.5, weight: .bold))
                     .foregroundStyle(finish.textColor.opacity(0.75))
@@ -1068,7 +1068,7 @@ struct KeypadFaceplateView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 1.8, style: .continuous)
                     .fill(finish.buttonFill)
-                    .overlay(RoundedRectangle(cornerRadius: 1.8).stroke(finish.subtleDivider, lineWidth: 0.55))
+                    .overlay(RoundedRectangle(cornerRadius: 1.8).stroke(finish.subtleDivider, lineWidth: 0.55).allowsHitTesting(false))
                 Image(systemName: "chevron.up")
                     .font(.system(size: 7.5, weight: .bold))
                     .foregroundStyle(finish.textColor.opacity(0.75))
@@ -1145,7 +1145,7 @@ struct MultiGangWallplateView: View {
                     .frame(width: plateW, height: plateHeight)
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(finish.plateBorder, lineWidth: 1)
+                            .stroke(finish.plateBorder, lineWidth: 1).allowsHitTesting(false)
                     )
                     .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
 
@@ -1214,7 +1214,7 @@ struct MultiGangWallplateView: View {
                     .frame(width: w, height: h)
                     .overlay(
                         RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .stroke(finish.bezelGroove, lineWidth: 0.9)
+                            .stroke(finish.bezelGroove, lineWidth: 0.9).allowsHitTesting(false)
                     )
 
                 // Recessed paddle + slim right-side raise/lower rocker (no LED holes on left!)
@@ -1224,7 +1224,7 @@ struct MultiGangWallplateView: View {
                         .frame(width: w * 0.64, height: h * 0.80)
                         .overlay(
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .stroke(finish.bezelGroove, lineWidth: 0.7)
+                                .stroke(finish.bezelGroove, lineWidth: 0.7).allowsHitTesting(false)
                         )
                         .overlay(alignment: .bottom) {
                             Text("3-WAY")
@@ -1237,10 +1237,10 @@ struct MultiGangWallplateView: View {
                     VStack(spacing: 1) {
                         RoundedRectangle(cornerRadius: 1)
                             .fill(finish.buttonFill)
-                            .overlay(RoundedRectangle(cornerRadius: 1).stroke(finish.bezelGroove, lineWidth: 0.6))
+                            .overlay(RoundedRectangle(cornerRadius: 1).stroke(finish.bezelGroove, lineWidth: 0.6).allowsHitTesting(false))
                         RoundedRectangle(cornerRadius: 1)
                             .fill(finish.buttonFill)
-                            .overlay(RoundedRectangle(cornerRadius: 1).stroke(finish.bezelGroove, lineWidth: 0.6))
+                            .overlay(RoundedRectangle(cornerRadius: 1).stroke(finish.bezelGroove, lineWidth: 0.6).allowsHitTesting(false))
                     }
                     .frame(width: max(3.5, w * 0.13), height: h * 0.42)
                 }
@@ -1251,7 +1251,7 @@ struct MultiGangWallplateView: View {
                     .frame(width: w, height: h)
                     .overlay(
                         RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .stroke(finish.bezelGroove, lineWidth: 1.0)
+                            .stroke(finish.bezelGroove, lineWidth: 1.0).allowsHitTesting(false)
                     )
                     .shadow(color: .black.opacity(0.14), radius: 1, y: 0.5)
             }
@@ -1298,7 +1298,7 @@ struct MultiGangWallplateView: View {
         .background(bgColor, in: RoundedRectangle(cornerRadius: 6))
         .overlay(
             RoundedRectangle(cornerRadius: 6)
-                .stroke(strokeColor, style: isCompanion ? StrokeStyle(lineWidth: 1, dash: [3, 2]) : StrokeStyle(lineWidth: 1))
+                .stroke(strokeColor, style: isCompanion ? StrokeStyle(lineWidth: 1, dash: [3, 2]) : StrokeStyle(lineWidth: 1)).allowsHitTesting(false)
         )
         .contentShape(Rectangle())
         .onTapGesture {
@@ -1405,7 +1405,7 @@ struct MultiGangWallplateView: View {
         }
         .padding(8)
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(isCompanion ? Color.green.opacity(0.35) : Color.white.opacity(0.12), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(isCompanion ? Color.green.opacity(0.35) : Color.white.opacity(0.12), lineWidth: 1).allowsHitTesting(false))
     }
 
     @ViewBuilder
@@ -1470,7 +1470,7 @@ struct MultiGangWallplateView: View {
         .padding(.horizontal, 5)
         .padding(.vertical, 4)
         .background(bgColor, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(strokeColor, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(strokeColor, lineWidth: 1).allowsHitTesting(false))
         .contentShape(Rectangle())
         .onTapGesture {
             selectedPassiveId = nil

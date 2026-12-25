@@ -194,7 +194,7 @@ struct CopilotSheetView: View {
                             }
                             .padding(11)
                             .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
-                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(f.severity.color.opacity(0.28), lineWidth: 1))
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(f.severity.color.opacity(0.28), lineWidth: 1).allowsHitTesting(false))
                         }
                     }
                     .padding(16)

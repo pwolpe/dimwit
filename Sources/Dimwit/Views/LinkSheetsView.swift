@@ -90,7 +90,7 @@ struct LinkButtonPickerSheet: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.10), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.10), lineWidth: 1).allowsHitTesting(false))
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -127,7 +127,7 @@ struct LinkButtonPickerSheet: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 8)
                                     .background(Color.purple.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.purple.opacity(0.28), lineWidth: 1))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.purple.opacity(0.28), lineWidth: 1).allowsHitTesting(false))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -167,7 +167,7 @@ struct LinkButtonPickerSheet: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 7)
                                     .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -203,7 +203,7 @@ struct LinkButtonPickerSheet: View {
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 6)
                                             .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
-                                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
                                         }
                                         .buttonStyle(.plain)
                                     }
@@ -442,7 +442,7 @@ struct MirrorLinkConfirmSheet: View {
                     .frame(maxHeight: 290)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.10), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.10), lineWidth: 1).allowsHitTesting(false))
             }
 
             Divider()
@@ -517,7 +517,7 @@ struct MirrorLinkConfirmSheet: View {
                 .font(.system(size: 10, weight: active ? .bold : .medium))
                 .frame(width: 28, height: 20)
                 .background(active ? tint.opacity(0.28) : Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? tint : Color.white.opacity(0.10), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? tint : Color.white.opacity(0.10), lineWidth: 1).allowsHitTesting(false))
                 .foregroundStyle(active ? tint : Color.secondary)
         }
         .buttonStyle(.plain)
@@ -644,7 +644,7 @@ struct ButtonLinkConfirmSheet: View {
                     .frame(maxHeight: 230)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.10), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.10), lineWidth: 1).allowsHitTesting(false))
 
                 // Clear winner toggle
                 Picker("Keep Settings From", selection: $keepThisButton) {
@@ -825,7 +825,7 @@ struct LinkedLightsAuditSheet: View {
         }
         .padding(10)
         .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
     }
 
     @ViewBuilder
@@ -851,7 +851,7 @@ struct LinkedLightsAuditSheet: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(fill, in: Capsule())
-                    .overlay(Capsule().stroke(stroke, lineWidth: 1))
+                    .overlay(Capsule().stroke(stroke, lineWidth: 1).allowsHitTesting(false))
                     .foregroundStyle(fg)
             }
             .buttonStyle(.plain)
