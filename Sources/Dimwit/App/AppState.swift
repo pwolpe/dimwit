@@ -1230,15 +1230,90 @@ final class AppState {
 
     /// Unified in-place save for ANY button (independent, mirrored, or linked across rooms!).
     /// Automatically expands Linked Lights and pushes diffs to every linked button & mirrored twin on RA3 hardware.
-    func saveButtonTargetsInPlace(button: LutronButton, slot: PresetSlot, targets: [BehaviorTarget]) async {
+    /// When `asLocalOverride` is true on a linked button, saves only the delta on this button (and its mirrored twins)
+    /// without altering the shared base behavior!
+    func saveButtonTargetsInPlace(
+        button: LutronButton,
+        slot: PresetSlot,
+        targets: [BehaviorTarget],
+        asLocalOverride: Bool = false
+    ) async {
         let expanded = expandLinkedLightTargets(targets)
 
         if let ptr = pointer(for: button.href, slot: slot), var beh = behaviorById[ptr.behaviorId] {
-            beh.targets = expanded
-            await saveBehaviorAndPushAll(beh)
+            if asLocalOverride {
+                let (overrides, excluded) = ButtonPointer.computeOverrides(desired: expanded, base: beh)
+                let siblings = mirroredButtons(for: button)
+                let siblingHrefs = Set(siblings.map(\.href))
+                for idx in userStore.pointers.indices {
+                    let p = userStore.pointers[idx]
+                    if p.slot == slot && siblingHrefs.contains(p.buttonHref) && p.behaviorId == beh.id {
+                        userStore.pointers[idx].overrides = overrides
+                        userStore.pointers[idx].excludedZoneHrefs = excluded
+                    }
+                }
+                rebuildIndices()
+                saveUserStore()
+                for mBtn in siblings {
+                    guard let pHref = presetHref(for: mBtn, slot: slot) else { continue }
+                    let pKey = "\(mBtn.href)::\(slot.rawValue)"
+                    await pushTargetsToHardwarePreset(presetHref: pHref, targets: expanded, markPointerKey: pKey)
+                }
+                statusBanner = overrides.isEmpty && excluded.isEmpty
+                    ? "Synced with '\(beh.name)' (no local overrides)"
+                    : "Saved +\(overrides.count + excluded.count) local override\(overrides.count + excluded.count == 1 ? "" : "s") on \(button.displayLabel)"
+                clearStatusBannerSoon()
+            } else {
+                beh.targets = expanded
+                await saveBehaviorAndPushAll(beh)
+            }
         } else {
             await saveStandalonePreset(button: button, slot: slot, targets: expanded)
         }
+    }
+
+    /// Removes local overrides on a linked button (and its mirrored twins) and restores it to the pure shared base.
+    func clearButtonOverrides(button: LutronButton, slot: PresetSlot) async {
+        guard let ptr = pointer(for: button.href, slot: slot),
+              let beh = behaviorById[ptr.behaviorId] else { return }
+        let siblings = mirroredButtons(for: button)
+        let siblingHrefs = Set(siblings.map(\.href))
+        for idx in userStore.pointers.indices {
+            let p = userStore.pointers[idx]
+            if p.slot == slot && siblingHrefs.contains(p.buttonHref) && p.behaviorId == beh.id {
+                userStore.pointers[idx].overrides = []
+                userStore.pointers[idx].excludedZoneHrefs = []
+            }
+        }
+        rebuildIndices()
+        saveUserStore()
+        for mBtn in siblings {
+            guard let pHref = presetHref(for: mBtn, slot: slot) else { continue }
+            await pushTargetsToHardwarePreset(presetHref: pHref, targets: beh.targets, markPointerKey: "\(mBtn.href)::\(slot.rawValue)")
+        }
+        statusBanner = "Reset '\(button.displayLabel)' to pure '\(beh.name)'"
+        clearStatusBannerSoon()
+    }
+
+    /// Compact human summary of a linked button's local overrides (e.g. "+ Vestibule Recessed 100%").
+    func overrideSummary(for ptr: ButtonPointer) -> String {
+        var parts: [String] = []
+        for ov in ptr.overrides.prefix(3) {
+            let zName = zoneByHref[ov.zoneHref].map { lightDisplayName(for: $0) } ?? ov.zoneHref
+            let val = ov.kind == .dimmed ? "\(ov.level)%" : (ov.switchedOn ? "On" : "Off")
+            parts.append("+\(zName) \(val)")
+        }
+        if ptr.overrides.count > 3 {
+            parts.append("+\(ptr.overrides.count - 3) more")
+        }
+        for ex in ptr.excludedZoneHrefs.prefix(2) {
+            let zName = zoneByHref[ex].map { lightDisplayName(for: $0) } ?? ex
+            parts.append("−\(zName)")
+        }
+        if ptr.excludedZoneHrefs.count > 2 {
+            parts.append("−\(ptr.excludedZoneHrefs.count - 2) more")
+        }
+        return parts.joined(separator: ", ")
     }
 
     /// Initiate safe side-by-side diff before linking two buttons directly together (no "Shared Scene" middleman!).
@@ -1560,7 +1635,7 @@ final class AppState {
         }
         controllersByZone = ctrl
 
-        // Drift detection: compare each linked button's live preset assignments against its OOP LightingBehavior
+        // Drift detection: compare each linked button's live preset assignments against its resolved (base + local overrides) targets!
         var syncMap: [String: ButtonSyncState] = [:]
         for ptr in userStore.pointers {
             guard let btn = buttonByHref[ptr.buttonHref],
@@ -1569,7 +1644,8 @@ final class AppState {
                 continue
             }
             let actuals = assignmentsByPreset[pHref] ?? []
-            let diffs = computeDrift(expected: beh.targets, actual: actuals)
+            let expected = ptr.resolvedTargets(from: beh)
+            let diffs = computeDrift(expected: expected, actual: actuals)
             if diffs.isEmpty {
                 syncMap[ptr.id] = .inSync(behaviorId: beh.id)
             } else {
@@ -3575,10 +3651,11 @@ final class AppState {
                 guard let btn = buttonByHref[ptr.buttonHref],
                       let pHref = presetHref(for: btn, slot: ptr.slot) else { continue }
                 let current = assignmentsByPreset[pHref] ?? []
+                let resolved = expandLinkedLightTargets(ptr.resolvedTargets(from: copy))
                 let synced = try await LEAPSyncEngine.syncPreset(
                     client: client,
                     presetHref: pHref,
-                    desiredTargets: copy.targets,
+                    desiredTargets: resolved,
                     currentAssignments: current
                 )
                 assignmentsByPreset[pHref] = synced
@@ -3633,12 +3710,13 @@ final class AppState {
         }
     }
 
-    /// Drift resolution: push OOP class -> button hardware
+    /// Drift resolution: push OOP class (with this button's local overrides!) -> button hardware
     func resolveDriftPushClass(pointer: ButtonPointer) async {
         guard let beh = behaviorById[pointer.behaviorId],
               let btn = buttonByHref[pointer.buttonHref],
               let pHref = presetHref(for: btn, slot: pointer.slot) else { return }
-        await pushTargetsToHardwarePreset(presetHref: pHref, targets: beh.targets, markPointerKey: pointer.id)
+        let resolved = expandLinkedLightTargets(pointer.resolvedTargets(from: beh))
+        await pushTargetsToHardwarePreset(presetHref: pHref, targets: resolved, markPointerKey: pointer.id)
     }
 
     /// Drift resolution: pull button hardware -> OOP class (and optionally sync sibling buttons)

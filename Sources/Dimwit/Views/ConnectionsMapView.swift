@@ -579,13 +579,17 @@ struct ConnectionsMapView: View {
                                 .foregroundStyle(beh.swiftColor)
                                 .fixedSize()
                         }
-                        let syncedNames = links.map { "\(appState.roomName(for: $0.keypad)) · \($0.button.displayLabel)" }.joined(separator: "  ∞  ")
+                        let syncedNames = links.map { item -> String in
+                            let ov = item.pointer.hasOverrides ? " (+\(item.pointer.overrideCount))" : ""
+                            return "\(appState.roomName(for: item.keypad)) · \(item.button.displayLabel)\(ov)"
+                        }.joined(separator: "  ∞  ")
                         Text(syncedNames)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     case .button(let kp, let btn, _):
                         let mg = appState.mirrorGroup(for: kp.href)
-                        let beh = appState.pointer(for: btn.href, slot: .primary).flatMap { appState.behaviorById[$0.behaviorId] }
+                        let ptr = appState.pointer(for: btn.href, slot: .primary)
+                        let beh = ptr.flatMap { appState.behaviorById[$0.behaviorId] }
                         Text("\(mg?.name ?? appState.displayName(for: kp)) · \(btn.displayLabel)")
                             .font(.title3.bold())
                             .lineLimit(1)
@@ -606,13 +610,26 @@ struct ConnectionsMapView: View {
                                     .fixedSize()
                             }
                             if let beh {
-                                Label(beh.name, systemImage: "infinity")
+                                let ovSuffix = (ptr?.hasOverrides ?? false) ? " +\(ptr!.overrideCount)" : ""
+                                Label("\(beh.name)\(ovSuffix)", systemImage: "infinity")
                                     .font(.caption2.weight(.semibold))
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 2.5)
                                     .background(beh.swiftColor.opacity(0.18), in: Capsule())
                                     .foregroundStyle(beh.swiftColor)
                                     .fixedSize()
+                            }
+                        }
+
+                        if let ptr, ptr.hasOverrides, let beh {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.triangle.branch")
+                                    .font(.caption2)
+                                    .foregroundStyle(.amberAccent)
+                                Text("Inherits '\(beh.name)' · \(appState.overrideSummary(for: ptr))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.amberAccent)
+                                    .lineLimit(1)
                             }
                         }
                     case .keypadOverview:

@@ -62,14 +62,86 @@ enum PresetSlot: String, Codable, Hashable, Sendable {
     case secondary
 }
 
-/// A pointer linking a physical keypad button's preset to a shared LightingBehavior.
+/// A pointer linking a physical keypad button's preset to a shared LightingBehavior,
+/// with optional per-button inheritance overrides (+ added/changed lights or - excluded lights).
 struct ButtonPointer: Codable, Identifiable, Hashable, Sendable {
     let buttonHref: String
     let slot: PresetSlot
     var behaviorId: UUID
     var lastSyncedAt: Date?
+    var overrides: [BehaviorTarget] = []        // Extra lights or modified levels ONLY on this button
+    var excludedZoneHrefs: [String] = []        // Lights omitted from the shared base ONLY on this button
 
     var id: String { "\(buttonHref)::\(slot.rawValue)" }
+    var overrideCount: Int { overrides.count + excludedZoneHrefs.count }
+    var hasOverrides: Bool { !overrides.isEmpty || !excludedZoneHrefs.isEmpty }
+
+    enum CodingKeys: String, CodingKey {
+        case buttonHref, slot, behaviorId, lastSyncedAt, overrides, excludedZoneHrefs
+    }
+
+    init(
+        buttonHref: String,
+        slot: PresetSlot,
+        behaviorId: UUID,
+        lastSyncedAt: Date? = nil,
+        overrides: [BehaviorTarget] = [],
+        excludedZoneHrefs: [String] = []
+    ) {
+        self.buttonHref = buttonHref
+        self.slot = slot
+        self.behaviorId = behaviorId
+        self.lastSyncedAt = lastSyncedAt
+        self.overrides = overrides
+        self.excludedZoneHrefs = excludedZoneHrefs
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        buttonHref = try c.decode(String.self, forKey: .buttonHref)
+        slot = try c.decode(PresetSlot.self, forKey: .slot)
+        behaviorId = try c.decode(UUID.self, forKey: .behaviorId)
+        lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt)
+        overrides = try c.decodeIfPresent([BehaviorTarget].self, forKey: .overrides) ?? []
+        excludedZoneHrefs = try c.decodeIfPresent([String].self, forKey: .excludedZoneHrefs) ?? []
+    }
+
+    /// Resolves effective targets for this button: (base.targets - excludedZoneHrefs) merged with overrides.
+    func resolvedTargets(from base: LightingBehavior) -> [BehaviorTarget] {
+        let excluded = Set(excludedZoneHrefs)
+        var map: [String: BehaviorTarget] = [:]
+        for t in base.targets where !excluded.contains(t.zoneHref) {
+            map[t.zoneHref] = t
+        }
+        for ov in overrides {
+            map[ov.zoneHref] = ov
+        }
+        return map.values.sorted { $0.zoneHref < $1.zoneHref }
+    }
+
+    /// Computes minimal (overrides, excludedZoneHrefs) delta between a desired target list and a shared base.
+    static func computeOverrides(desired: [BehaviorTarget], base: LightingBehavior) -> (overrides: [BehaviorTarget], excluded: [String]) {
+        let baseMap = Dictionary(uniqueKeysWithValues: base.targets.map { ($0.zoneHref, $0) })
+        let desiredMap = Dictionary(uniqueKeysWithValues: desired.map { ($0.zoneHref, $0) })
+
+        var overrides: [BehaviorTarget] = []
+        for (zh, dt) in desiredMap {
+            if let bt = baseMap[zh] {
+                let same: Bool = {
+                    guard bt.kind == dt.kind else { return false }
+                    if bt.kind == .dimmed { return bt.level == dt.level }
+                    return bt.switchedOn == dt.switchedOn
+                }()
+                if !same { overrides.append(dt) }
+            } else {
+                overrides.append(dt)
+            }
+        }
+        overrides.sort { $0.zoneHref < $1.zoneHref }
+
+        let excluded = baseMap.keys.filter { desiredMap[$0] == nil }.sorted()
+        return (overrides, excluded)
+    }
 }
 
 /// Describes whether a linked button's live hardware assignments match its OOP Shared Behavior.

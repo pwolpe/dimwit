@@ -2300,41 +2300,73 @@ private struct SelectedButtonDirectEditor: View {
                 linkedButtonsStrip(syncState: syncState, linkedPeers: linkedPeers)
             }
 
-            // Save bar whenever user modifies lights
+            // Save bar whenever user modifies lights (supports saving to shared base OR as a per-button override!)
             if isDirty {
-                HStack(spacing: 6) {
-                    Button {
-                        let toSave = draftTargets
-                        isDirty = false
-                        Task {
-                            await appState.saveButtonTargetsInPlace(
-                                button: button,
-                                slot: activeSlot,
-                                targets: toSave
-                            )
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            if appState.isSyncing {
-                                ProgressView().controlSize(.mini)
-                            }
-                            Text(totalAffected > 1
-                                 ? "Save (updates all \(totalAffected) linked buttons)"
-                                 : "Save to Keypad")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.amberAccent)
-                    .controlSize(.small)
-                    .disabled(appState.isSyncing)
+                let currentPtr = appState.pointer(for: button.href, slot: activeSlot)
+                let currentBeh = currentPtr.flatMap { appState.behaviorById[$0.behaviorId] }
+                let isInheritedWithOverrides = currentPtr?.hasOverrides ?? false
 
-                    Button("Reset") {
-                        reloadDraftFromLive()
+                VStack(spacing: 5) {
+                    HStack(spacing: 6) {
+                        Button {
+                            let toSave = draftTargets
+                            isDirty = false
+                            Task {
+                                await appState.saveButtonTargetsInPlace(
+                                    button: button,
+                                    slot: activeSlot,
+                                    targets: toSave,
+                                    asLocalOverride: isInheritedWithOverrides
+                                )
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                if appState.isSyncing {
+                                    ProgressView().controlSize(.mini)
+                                }
+                                Text(isInheritedWithOverrides
+                                     ? "Save Override (this button)"
+                                     : (totalAffected > 1 ? "Save (all \(totalAffected) linked)" : "Save to Keypad"))
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.amberAccent)
+                        .controlSize(.small)
+                        .disabled(appState.isSyncing)
+
+                        Button("Reset") {
+                            reloadDraftFromLive()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+
+                    // Secondary choice for linked buttons: either save as a local override OR jump to shared base!
+                    if let beh = currentBeh {
+                        if !isInheritedWithOverrides {
+                            Button {
+                                let toSave = draftTargets
+                                isDirty = false
+                                Task {
+                                    await appState.saveButtonTargetsInPlace(
+                                        button: button,
+                                        slot: activeSlot,
+                                        targets: toSave,
+                                        asLocalOverride: true
+                                    )
+                                }
+                            } label: {
+                                Label("Save as Override for This Button Only (keep '\(beh.name)' unchanged)", systemImage: "arrow.triangle.branch")
+                                    .font(.caption2.weight(.medium))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .disabled(appState.isSyncing)
+                        }
+                    }
                 }
             }
 
@@ -2345,7 +2377,7 @@ private struct SelectedButtonDirectEditor: View {
             lightsHeaderBar
 
             if draftTargets.isEmpty {
-                Text("No lights assigned yet. Click **+ Light** or **Paint** to add lights.")
+                Text("No lights assigned yet. Click **+ Add** to assign lights.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 6)
@@ -2796,15 +2828,36 @@ private struct SelectedButtonDirectEditor: View {
             .background(Color.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.40), lineWidth: 1))
         } else if !linkedPeers.isEmpty {
-            VStack(alignment: .leading, spacing: 5) {
+            let myPtr = appState.pointer(for: button.href, slot: activeSlot)
+            let myBeh = myPtr.flatMap { appState.behaviorById[$0.behaviorId] }
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 5) {
                     Image(systemName: "infinity")
                         .font(.caption2.bold())
                         .foregroundStyle(.purple)
-                    Text("Linked with \(linkedPeers.count) other button\(linkedPeers.count == 1 ? "" : "s")")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.purple)
+                    if let beh = myBeh, let ptr = myPtr, ptr.hasOverrides {
+                        Text("Inherits '\(beh.name)' +\(ptr.overrideCount)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.purple)
+                    } else if let beh = myBeh {
+                        Text("Linked: \(beh.name) (\(linkedPeers.count + 1))")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.purple)
+                    } else {
+                        Text("Linked with \(linkedPeers.count) other button\(linkedPeers.count == 1 ? "" : "s")")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.purple)
+                    }
                     Spacer()
+
+                    if let beh = myBeh {
+                        Button("Edit Base") {
+                            appState.selection = .behavior(beh.id)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("Edit the shared '\(beh.name)' base scene for all linked buttons")
+                    }
 
                     if !otherKeypads.isEmpty {
                         Menu {
@@ -2830,6 +2883,29 @@ private struct SelectedButtonDirectEditor: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
+                }
+
+                if let ptr = myPtr, ptr.hasOverrides {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.amberAccent)
+                        Text(appState.overrideSummary(for: ptr))
+                            .font(.caption2)
+                            .foregroundStyle(.amberAccent)
+                            .lineLimit(2)
+                        Spacer(minLength: 4)
+                        Button("Reset") {
+                            Task { await appState.clearButtonOverrides(button: button, slot: activeSlot) }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .help("Remove local overrides and snap back to pure shared base")
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(Color.amberAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
                 }
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -3197,12 +3273,28 @@ private struct LinkedButtonsInspectorView: View {
                             Image(systemName: item.state.isDrifted ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                                 .foregroundStyle(item.state.isDrifted ? .orange : .green)
                                 .font(.caption)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("\(appState.roomName(for: item.keypad)) · \(appState.displayName(for: item.keypad))")
-                                    .font(.caption.weight(.semibold))
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text("\(appState.roomName(for: item.keypad)) · \(appState.displayName(for: item.keypad))")
+                                        .font(.caption.weight(.semibold))
+                                    if item.pointer.hasOverrides {
+                                        Text("+\(item.pointer.overrideCount)")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(.amberAccent)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Color.amberAccent.opacity(0.16), in: Capsule())
+                                    }
+                                }
                                 Text("Btn #\(item.button.buttonNumber): \(item.button.displayLabel)")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
+                                if item.pointer.hasOverrides {
+                                    Text(appState.overrideSummary(for: item.pointer))
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(.amberAccent.opacity(0.9))
+                                        .lineLimit(1)
+                                }
                             }
                             Spacer()
                             Button {
