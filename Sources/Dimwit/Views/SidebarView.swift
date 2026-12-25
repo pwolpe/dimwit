@@ -433,14 +433,6 @@ struct SidebarView: View {
                         }
                     }
 
-                    if !allRoomPresets.isEmpty {
-                        Section("Room Presets") {
-                            ForEach(allRoomPresets) { rp in
-                                sidebarRoomPresetRow(rp)
-                            }
-                        }
-                    }
-
                     if !appState.userStore.mirrorGroups.isEmpty {
                         Section("Linked Keypads") {
                             ForEach(appState.userStore.mirrorGroups) { group in
@@ -453,6 +445,14 @@ struct SidebarView: View {
                         Section("Linked Lights") {
                             ForEach(appState.userStore.linkedLightGroups) { grp in
                                 linkedLightGroupRow(grp)
+                            }
+                        }
+                    }
+
+                    if !allRoomPresets.isEmpty {
+                        Section("Room Presets") {
+                            ForEach(allRoomPresets) { rp in
+                                sidebarRoomPresetRow(rp)
                             }
                         }
                     }

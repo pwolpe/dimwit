@@ -4281,6 +4281,26 @@ final class AppState {
         clearStatusBannerSoon()
     }
 
+    /// True if every lighting target in this Scene matches real-time live levels (±2% for dimmers).
+    func isSceneLiveMatch(_ scene: LightingBehavior) -> Bool {
+        let expanded = compiledTargets(for: scene)
+        guard !expanded.isEmpty else { return false }
+        for t in expanded {
+            let live = zoneLevels[t.zoneHref] ?? 0
+            switch t.kind {
+            case .dimmed:
+                if t.level == 0 {
+                    if live != 0 { return false }
+                } else {
+                    if abs(live - t.level) > 2 { return false }
+                }
+            case .switched:
+                if t.switchedOn != (live > 0) { return false }
+            }
+        }
+        return true
+    }
+
     /// Live-activates any Scene (mapped or unmapped, e.g. Party / Cleaning) directly over LEAP right now.
     func activateScene(_ scene: LightingBehavior) {
         let targets = compiledTargets(for: scene)

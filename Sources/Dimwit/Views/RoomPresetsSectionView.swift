@@ -7,6 +7,7 @@ struct RoomPresetsSectionView: View {
     let room: DimwitRoom
 
     @State private var editingPresetId: UUID? = nil
+    @State private var activeRibbonPresetId: UUID? = nil
     @State private var showSnapshotPopover = false
     @State private var snapshotName = ""
     @State private var showDiscovered = false
@@ -66,6 +67,88 @@ struct RoomPresetsSectionView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 6)], alignment: .leading, spacing: 6) {
                     ForEach(presets) { preset in
                         roomPresetPill(preset)
+                    }
+                }
+
+                // Instant clickable "Used by" ribbon for the active/clicked preset (zero extra clicks!)
+                let ribbonPreset: RoomPreset? = {
+                    if let activeId = activeRibbonPresetId,
+                       let match = presets.first(where: { $0.id == activeId }) {
+                        return match
+                    }
+                    return presets.first(where: { appState.isRoomPresetLiveMatch($0) })
+                }()
+
+                if editingPresetId == nil, let rp = ribbonPreset {
+                    let usages = appState.usages(of: rp.id)
+                    if !usages.isEmpty {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 5) {
+                                Image(systemName: rp.autoSymbol)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.amberAccent)
+                                Text("\(rp.name) · used by")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button {
+                                    withAnimation(.snappy(duration: 0.16)) {
+                                        editingPresetId = rp.id
+                                    }
+                                } label: {
+                                    Text("Edit")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(.cyan)
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 5)], alignment: .leading, spacing: 5) {
+                                ForEach(usages) { usage in
+                                    let isScene: Bool = {
+                                        if case .scene = usage.kind { return true }
+                                        return false
+                                    }()
+                                    Button {
+                                        switch usage.kind {
+                                        case .scene(let id):
+                                            appState.selection = .behavior(id)
+                                        case .button(let kpHref, let btnHref, let slot):
+                                            appState.selection = .keypad(kpHref)
+                                            appState.selectedButtonHref = btnHref
+                                            appState.selectedSlot = slot
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: isScene ? "sparkles" : "square.grid.2x2")
+                                                .font(.system(size: 9))
+                                                .foregroundStyle(isScene ? Color.purple : Color.cyan)
+                                            Text(usage.title)
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(.primary.opacity(0.92))
+                                                .lineLimit(1)
+                                            Spacer(minLength: 2)
+                                            Image(systemName: "arrow.up.right")
+                                                .font(.system(size: 8))
+                                                .foregroundStyle(.tertiary)
+                                        }
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 4)
+                                        .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("\(usage.title) (\(usage.subtitle)) — Click to inspect")
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(Color.amberAccent.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(Color.amberAccent.opacity(0.20), lineWidth: 0.8)
+                                .allowsHitTesting(false)
+                        )
                     }
                 }
             }
@@ -207,6 +290,7 @@ struct RoomPresetsSectionView: View {
 
         HStack(spacing: 5) {
             Button {
+                activeRibbonPresetId = preset.id
                 appState.activateRoomPreset(preset)
             } label: {
                 HStack(spacing: 5) {
