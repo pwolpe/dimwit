@@ -42,16 +42,17 @@ Import any architectural floor plan JSON (`File → Import Floor Plan JSON…`) 
 - **Live Brightness Glow** — Rooms softly illuminate in proportion to real-time dimmer levels (excluding utility loads like exhaust fans so room counts stay accurate).
 - **Multi-Fixture Circuits & Magnetic Blueprint Snapping** — Place multiple physical downlights, monopoints, directional sconces, pendants, and linear LED cove strips onto a single RA3 load circuit with live alignment guides.
 - **Room Focus Zoom & Hover X-Ray** — Click any room to smoothly zoom in; hover over any keypad, dimmer, or fixture to reveal electric-green hardwired circuit paths (`⚡`), wireless scene links, and linked twin bridges.
-- **Living Home Pulse & Live Activity Feed** — Watch physical wall presses, dimmer adjustments, and Radio Powr Savr occupancy sensor state changes stream in real time.
+- **Living Home Pulse, Quick Scenes & Live Activity Feed** — Run whole-home Scenes (mapped or unmapped, like `Cleaning` or `Party`) in one click from the Home screen with live match halos, while watching physical wall presses, dimmer adjustments, and Radio Powr Savr occupancy sensor state changes stream in real time.
 
 ---
 
-### 2. True-to-Scale Wallplates & Unified Links (`∞`)
+### 2. Room Presets, Composable Scenes & Unified Links (`∞`)
 
-Keep duplicate keypads, cross-room scenes, and split lighting circuits permanently synchronized on your RA3 processor:
+Go beyond RadioRA 3's flat per-button presets — define reusable room-level presets and snap them together into keypad buttons or virtual whole-home scenes while Dimwit compiles and syncs every flat preset down to your RA3 processor:
 
+- **Room Presets (Live Halos & Auto-Discovery)** — Save named full or partial presets directly on any room (e.g., `Bright`, `Medium`, `Low`, `Nightlight`, `Off`) — sorted automatically brightest → darkest, playable live over LEAP with smooth 2s fades, glowing when real-time dimmers match, and showing an instant clickable **`Used by`** ribbon of every Scene and keypad button calling them. Dimwit can also scan your existing keypads to auto-discover and link duplicate room settings in one click.
+- **Composable & Unmapped Scenes (`Scenes`)** — Build whole-home scenes from reusable Room Presets + loose lights — including **unmapped virtual scenes** (like one-click `Cleaning Mode` at 100% indoor lights or `Party`) playable straight from Dimwit without needing a physical wall button, plus per-button inheritance overrides when mapped across multiple keypads.
 - **Linked Keypads (`∞`)** — Mirror twin keypads (like left & right bedside keypads or dual entryway stations) so every level, fade time, and engraving stays in lockstep.
-- **Linked Buttons (`∞`) with Inheritance Overrides** — Share a single base scene (e.g., `Dinner`, `Night`, `All Off`) across keypads in different rooms *while allowing per-button overrides* — for example, letting the Primary Suite `Night` button keep bedside sconces at `15%` while inheriting every other room's shutoff.
 - **Linked Lights (`∞`)** — Pair split dimmers/circuits (such as North & South kitchen island pendants) so they appear and dim as one combined fixture everywhere, with automatic mismatch auditing across all keypad buttons.
 - **Authentic Multi-Gang Wallplates** — Proportionate `2.94" × 4.69"` Claro wallplates for Sunnata, seeTouch (3B / 6B), Pico (2B / 3BRL / 4B including diagonal `PJ2-3BRL-GWG` White/Gray), and Maestro dimmers/switches — complete with per-slot finish colors (`White`, `White / Gray`, `Light Almond`, `Gray`, `Black`) and passive slots for wired 3-way Maestro companions and blank plates.
 - **External Drift Resolution** — If a button or twin keypad is edited outside Dimwit (in Lutron Designer or the Lutron app), Dimwit flags it and lets you pick which version to keep in one click.
@@ -89,7 +90,7 @@ Stop tracing spiderwebs across 40 zones just to understand one button. Switch to
 
 Modern LED tape and architectural drivers often stay lit down to 4% when dimmed *down*, yet fail to ignite from `Off` below 11%.
 - **Visual Dead-Zone Dimmer Track** — Record each load's Low-End Trim with `–` / `+` 1% steppers and an instant `Min %` quick jump.
-- **Cold-Start Minimum Finder (`+ Find Min…`)** — Runs an automated **Off → On binary search** against your real RA3 dimmer (discharging the LED driver between steps) to pinpoint the exact cold-start ignition threshold.
+- **Cold-Start Minimum Finder (`+ Find Min…`)** — Runs an automated **Off → On binary search** against your real RA3 dimmer (discharging the LED driver between steps and using a realistic `2s` fade matching real keypad scenes) to pinpoint the exact cold-start ignition threshold.
 - **Physical Hardware Locate** — Trigger native RA3 `StartIdentify` to flash physical wallplate LEDs, pulse individual loads, or step through every light on a keypad button with automatic level restoration.
 
 <p align="center">
