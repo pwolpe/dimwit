@@ -9,7 +9,7 @@ struct RoomPresetsSectionView: View {
     @State private var editingPresetId: UUID? = nil
     @State private var showSnapshotPopover = false
     @State private var snapshotName = ""
-    @State private var showDiscovered = true
+    @State private var showDiscovered = false
 
     var body: some View {
         let presets = appState.roomPresets(forRoom: room.id)
@@ -62,11 +62,7 @@ struct RoomPresetsSectionView: View {
             }
 
             // Saved Preset Pills (live match halo + one-click play + inline edit!)
-            if presets.isEmpty {
-                Text("No saved presets yet. Click **Snapshot Room** above or promote a discovered setting below.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
+            if !presets.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 6)], alignment: .leading, spacing: 6) {
                     ForEach(presets) { preset in
                         roomPresetPill(preset)
@@ -93,7 +89,7 @@ struct RoomPresetsSectionView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
-            // ✨ Auto-Discovery ("Found in Your Home")
+            // ✨ Auto-Discovery (quiet collapsed disclosure by default — zero nagging!)
             if !discovered.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 6) {
@@ -104,19 +100,19 @@ struct RoomPresetsSectionView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "sparkles")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.cyan)
-                                Text("Found \(discovered.count) in Your Home")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.primary.opacity(0.9))
+                                    .foregroundStyle(showDiscovered ? Color.cyan : Color.secondary)
+                                Text("\(discovered.count) setting\(discovered.count == 1 ? "" : "s") found in buttons")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(showDiscovered ? Color.primary.opacity(0.9) : Color.secondary)
+                                Spacer(minLength: 4)
                                 Image(systemName: showDiscovered ? "chevron.down" : "chevron.right")
                                     .font(.system(size: 8.5, weight: .bold))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.tertiary)
                             }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-
-                        Spacer()
 
                         if showDiscovered && discovered.count > 1 {
                             Button("Save All") {
@@ -126,7 +122,7 @@ struct RoomPresetsSectionView: View {
                                     }
                                 }
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.bordered)
                             .tint(.cyan)
                             .controlSize(.mini)
                             .help("Promote all \(discovered.count) discovered settings into \(room.name) Presets and auto-link matching buttons")
@@ -141,11 +137,12 @@ struct RoomPresetsSectionView: View {
                         }
                     }
                 }
-                .padding(9)
-                .background(Color.cyan.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                .padding(.horizontal, 9)
+                .padding(.vertical, showDiscovered ? 9 : 6)
+                .background(showDiscovered ? Color.cyan.opacity(0.06) : Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9)
-                        .stroke(Color.cyan.opacity(0.22), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(showDiscovered ? Color.cyan.opacity(0.22) : Color.white.opacity(0.07), lineWidth: 0.9)
                         .allowsHitTesting(false)
                 )
             }
@@ -425,15 +422,15 @@ private struct RoomPresetInlineEditorCard: View {
                 }
             }
 
-            // Sliders for each target in this RoomPreset
+            // Sliders for each target in this RoomPreset (keyed by stable zoneHref so removing never crashes!)
             if draft.targets.isEmpty {
                 Text("No lights in this preset yet. Click **+ Add** above.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else {
                 VStack(spacing: 6) {
-                    ForEach(draft.targets.indices, id: \.self) { idx in
-                        presetTargetRow(at: idx)
+                    ForEach(draft.targets, id: \.zoneHref) { target in
+                        presetTargetRow(target)
                     }
                 }
             }
@@ -546,11 +543,12 @@ private struct RoomPresetInlineEditorCard: View {
     }
 
     @ViewBuilder
-    private func presetTargetRow(at idx: Int) -> some View {
-        let t = draft.targets[idx]
-        let zone = appState.zoneByHref[t.zoneHref]
-        let label = zone.map { appState.lightDisplayName(for: $0) } ?? t.zoneHref
-        let trim = appState.lowEndTrim(for: t.zoneHref)
+    private func presetTargetRow(_ fallbackTarget: BehaviorTarget) -> some View {
+        let zh = fallbackTarget.zoneHref
+        let t = draft.targets.first(where: { $0.zoneHref == zh }) ?? fallbackTarget
+        let zone = appState.zoneByHref[zh]
+        let label = zone.map { appState.lightDisplayName(for: $0) } ?? zh
+        let trim = appState.lowEndTrim(for: zh)
         let isBelowTrim = t.kind == .dimmed && t.level > 0 && (trim.map { t.level < $0 } ?? false)
 
         VStack(alignment: .leading, spacing: 4) {
@@ -574,13 +572,15 @@ private struct RoomPresetInlineEditorCard: View {
                         .frame(width: 34, alignment: .trailing)
                 } else {
                     Toggle("", isOn: Binding(
-                        get: { draft.targets[idx].switchedOn },
+                        get: { draft.targets.first(where: { $0.zoneHref == zh })?.switchedOn ?? fallbackTarget.switchedOn },
                         set: { newVal in
-                            draft.targets[idx].switchedOn = newVal
-                            draft.targets[idx].level = newVal ? 100 : 0
-                            isDirty = true
-                            if livePreview {
-                                appState.setLiveZoneLevel(t.zoneHref, level: newVal ? 100 : 0, immediate: true)
+                            if let idx = draft.targets.firstIndex(where: { $0.zoneHref == zh }) {
+                                draft.targets[idx].switchedOn = newVal
+                                draft.targets[idx].level = newVal ? 100 : 0
+                                isDirty = true
+                                if livePreview {
+                                    appState.setLiveZoneLevel(zh, level: newVal ? 100 : 0, immediate: true)
+                                }
                             }
                         }
                     ))
@@ -589,7 +589,7 @@ private struct RoomPresetInlineEditorCard: View {
                     .controlSize(.mini)
                 }
                 Button {
-                    draft.targets.remove(at: idx)
+                    draft.targets.removeAll { $0.zoneHref == zh }
                     isDirty = true
                 } label: {
                     Image(systemName: "xmark")
@@ -603,8 +603,9 @@ private struct RoomPresetInlineEditorCard: View {
             if t.kind == .dimmed {
                 Slider(
                     value: Binding(
-                        get: { Double(draft.targets[idx].level) },
+                        get: { Double(draft.targets.first(where: { $0.zoneHref == zh })?.level ?? fallbackTarget.level) },
                         set: { raw in
+                            guard let idx = draft.targets.firstIndex(where: { $0.zoneHref == zh }) else { return }
                             var v = Int(raw.rounded())
                             if let trim, v > 0 && v < trim {
                                 v = v < (trim / 2) ? 0 : trim
@@ -613,7 +614,7 @@ private struct RoomPresetInlineEditorCard: View {
                             draft.targets[idx].switchedOn = v > 0
                             isDirty = true
                             if livePreview {
-                                appState.setLiveZoneLevel(t.zoneHref, level: v)
+                                appState.setLiveZoneLevel(zh, level: v)
                             }
                         }
                     ),

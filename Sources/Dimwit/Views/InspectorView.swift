@@ -2576,44 +2576,44 @@ private struct SelectedButtonDirectEditor: View {
                 }
             }
 
-            let customIndices = draftTargets.indices.filter { !boundZoneHrefs.contains(appState.primaryZoneHref(for: draftTargets[$0].zoneHref)) }
+            let customTargets = draftTargets.filter { !boundZoneHrefs.contains(appState.primaryZoneHref(for: $0.zoneHref)) }
 
             if draftTargets.isEmpty && activeBindings.isEmpty {
                 Text("No lights assigned yet. Click **+ Add** to snap a Room Preset or assign individual lights.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 6)
-            } else if !customIndices.isEmpty {
-                let activeIndices = customIndices.filter { isTargetActive(draftTargets[$0]) }
-                let offIndices = customIndices.filter { !isTargetActive(draftTargets[$0]) }
+            } else if !customTargets.isEmpty {
+                let activeTargets = customTargets.filter { isTargetActive($0) }
+                let offTargets = customTargets.filter { !isTargetActive($0) }
 
                 if !activeBindings.isEmpty {
-                    Text("OTHER LIGHTS (\(customIndices.count))")
+                    Text("OTHER LIGHTS (\(customTargets.count))")
                         .font(.system(size: 9.5, weight: .bold, design: .rounded))
                         .tracking(0.8)
                         .foregroundStyle(.secondary)
                         .padding(.top, 2)
                 }
 
-                if !activeIndices.isEmpty {
+                if !activeTargets.isEmpty {
                     VStack(spacing: 6) {
-                        ForEach(activeIndices, id: \.self) { idx in
-                            lightSliderRow(at: idx)
+                        ForEach(activeTargets, id: \.zoneHref) { target in
+                            lightSliderRow(for: target)
                         }
                     }
-                } else if !offIndices.isEmpty {
-                    Text("All \(offIndices.count) other light\(offIndices.count == 1 ? "" : "s") in this button turn Off.")
+                } else if !offTargets.isEmpty {
+                    Text("All \(offTargets.count) other light\(offTargets.count == 1 ? "" : "s") in this button turn Off.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
 
-                if !offIndices.isEmpty {
+                if !offTargets.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Image(systemName: "moon.fill")
                                 .font(.system(size: 9))
                                 .foregroundStyle(.secondary)
-                            Text("Turning Off (\(offIndices.count))")
+                            Text("Turning Off (\(offTargets.count))")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             Spacer()
@@ -2626,27 +2626,26 @@ private struct SelectedButtonDirectEditor: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         }
-                        .padding(.top, activeIndices.isEmpty ? 0 : 4)
+                        .padding(.top, activeTargets.isEmpty ? 0 : 4)
 
                         if showOffSliders {
                             VStack(spacing: 6) {
-                                ForEach(offIndices, id: \.self) { idx in
-                                    lightSliderRow(at: idx)
+                                ForEach(offTargets, id: \.zoneHref) { target in
+                                    lightSliderRow(for: target)
                                 }
                             }
                         } else {
                             // Group off lights cleanly by Room so full light names are NEVER truncated!
-                            let groupedOff: [(room: String, indices: [Int])] = {
-                                var byRoom: [String: [Int]] = [:]
-                                for idx in offIndices {
-                                    let zh = draftTargets[idx].zoneHref
-                                    let rName = appState.zoneByHref[zh].map { appState.roomName(for: $0) } ?? "Other"
-                                    byRoom[rName, default: []].append(idx)
+                            let groupedOff: [(room: String, targets: [BehaviorTarget])] = {
+                                var byRoom: [String: [BehaviorTarget]] = [:]
+                                for target in offTargets {
+                                    let rName = appState.zoneByHref[target.zoneHref].map { appState.roomName(for: $0) } ?? "Other"
+                                    byRoom[rName, default: []].append(target)
                                 }
                                 return byRoom.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.map { r in
                                     let sorted = (byRoom[r] ?? []).sorted { a, b in
-                                        let na = appState.zoneByHref[draftTargets[a].zoneHref].map { appState.lightDisplayName(for: $0) } ?? ""
-                                        let nb = appState.zoneByHref[draftTargets[b].zoneHref].map { appState.lightDisplayName(for: $0) } ?? ""
+                                        let na = appState.zoneByHref[a.zoneHref].map { appState.lightDisplayName(for: $0) } ?? ""
+                                        let nb = appState.zoneByHref[b.zoneHref].map { appState.lightDisplayName(for: $0) } ?? ""
                                         return na.localizedCaseInsensitiveCompare(nb) == .orderedAscending
                                     }
                                     return (r, sorted)
@@ -2662,13 +2661,13 @@ private struct SelectedButtonDirectEditor: View {
                                             .foregroundStyle(.secondary)
                                             .padding(.leading, 2)
 
-                                        ForEach(group.indices, id: \.self) { idx in
-                                            let zh = draftTargets[idx].zoneHref
+                                        ForEach(group.targets, id: \.zoneHref) { target in
+                                            let zh = target.zoneHref
                                             let lightName = appState.zoneByHref[zh].map { appState.lightDisplayName(for: $0) } ?? zh
                                             let isLinked = appState.linkedLightGroup(for: zh) != nil
                                             HStack(spacing: 7) {
                                                 Button {
-                                                    bringTargetOn(at: idx)
+                                                    bringTargetOn(zoneHref: zh)
                                                 } label: {
                                                     HStack(spacing: 6) {
                                                         Circle()
@@ -2818,9 +2817,8 @@ private struct SelectedButtonDirectEditor: View {
         target.kind == .dimmed ? (target.level > 0) : target.switchedOn
     }
 
-    private func bringTargetOn(at idx: Int) {
-        guard idx < draftTargets.count else { return }
-        let zh = draftTargets[idx].zoneHref
+    private func bringTargetOn(zoneHref zh: String) {
+        guard let idx = draftTargets.firstIndex(where: { $0.zoneHref == zh }) else { return }
         if draftTargets[idx].kind == .dimmed {
             let minTrim = appState.lowEndTrim(for: zh) ?? 1
             draftTargets[idx].level = max(50, minTrim)
@@ -2835,15 +2833,26 @@ private struct SelectedButtonDirectEditor: View {
         }
     }
 
+    private func targetBinding(forZoneHref zh: String, fallback: BehaviorTarget) -> Binding<BehaviorTarget> {
+        Binding(
+            get: { draftTargets.first(where: { $0.zoneHref == zh }) ?? fallback },
+            set: { newVal in
+                if let idx = draftTargets.firstIndex(where: { $0.zoneHref == zh }) {
+                    draftTargets[idx] = newVal
+                }
+            }
+        )
+    }
+
     @ViewBuilder
-    private func lightSliderRow(at idx: Int) -> some View {
-        let zh = draftTargets[idx].zoneHref
+    private func lightSliderRow(for fallbackTarget: BehaviorTarget) -> some View {
+        let zh = fallbackTarget.zoneHref
         let zObj = appState.zoneByHref[zh]
         let displayLabel = zObj.map { appState.lightFullDisplayName(for: $0) } ?? zh
         let isLinked = appState.linkedLightGroup(for: zh) != nil
         let isPulsingRow = appState.isLocatingZone(zh)
         DirectLightSliderRow(
-            target: $draftTargets[idx],
+            target: targetBinding(forZoneHref: zh, fallback: fallbackTarget),
             zoneName: displayLabel,
             isLinkedLight: isLinked,
             isPulsing: isPulsingRow,
@@ -2852,8 +2861,7 @@ private struct SelectedButtonDirectEditor: View {
             onChanged: {
                 mismatchNotes.removeValue(forKey: zh)
                 isDirty = true
-                if livePreviewWhileEditing, idx < draftTargets.count {
-                    let t = draftTargets[idx]
+                if livePreviewWhileEditing, let t = draftTargets.first(where: { $0.zoneHref == zh }) {
                     let lvl = t.kind == .dimmed ? t.level : (t.switchedOn ? 100 : 0)
                     appState.setLiveZoneLevel(zh, level: lvl)
                 }
@@ -2907,13 +2915,39 @@ private struct SelectedButtonDirectEditor: View {
         }()
 
         if !belowTrimIndices.isEmpty {
+            let summaryText: String = {
+                if belowTrimIndices.count == 1, let idx = belowTrimIndices.first {
+                    let t = draftTargets[idx]
+                    let name = appState.zoneByHref[t.zoneHref].map { appState.lightFullDisplayName(for: $0) } ?? t.zoneHref
+                    let minTrim = appState.lowEndTrim(for: t.zoneHref) ?? 0
+                    return "\(name) (\(t.level)% < \(minTrim)% min)"
+                } else {
+                    let names = belowTrimIndices.prefix(2).compactMap { idx -> String? in
+                        let zh = draftTargets[idx].zoneHref
+                        return appState.zoneByHref[zh].map { appState.lightDisplayName(for: $0) }
+                    }.joined(separator: ", ")
+                    let extra = belowTrimIndices.count > 2 ? " +\(belowTrimIndices.count - 2)" : ""
+                    return "\(belowTrimIndices.count) below trim: \(names)\(extra)"
+                }
+            }()
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.caption2)
                     .foregroundStyle(.orange)
-                Text("\(belowTrimIndices.count) light\(belowTrimIndices.count == 1 ? "" : "s") below Low-End Trim")
-                    .font(.caption2.weight(.medium))
-                Spacer()
+                Button {
+                    if let firstIdx = belowTrimIndices.first {
+                        appState.selection = .zone(appState.primaryZoneHref(for: draftTargets[firstIdx].zoneHref))
+                    }
+                } label: {
+                    Text(summaryText)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .buttonStyle(.plain)
+                .help("Click to inspect this light's Low-End Trim setting")
+                Spacer(minLength: 4)
                 Button("Raise to Trim") {
                     for idx in belowTrimIndices {
                         if let minTrim = appState.lowEndTrim(for: draftTargets[idx].zoneHref) {
@@ -2925,6 +2959,7 @@ private struct SelectedButtonDirectEditor: View {
                 .buttonStyle(.borderedProminent)
                 .tint(.orange)
                 .controlSize(.mini)
+                .fixedSize()
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
@@ -3137,12 +3172,13 @@ private struct SelectedButtonDirectEditor: View {
                     draftTargets = appState.capturedLiveTargets(from: draftTargets)
                     isDirty = true
                 } label: {
-                    Label("Capture Live", systemImage: "camera.aperture")
+                    Label("Capture", systemImage: "camera.aperture")
                         .font(.caption.weight(.medium))
                 }
                 .buttonStyle(.bordered)
                 .tint(.amberAccent)
                 .controlSize(.small)
+                .fixedSize()
                 .help("Snapshot your home’s current real-world light levels into this button (respecting Low-End Trims)")
             }
 
@@ -3994,19 +4030,25 @@ struct TargetListEditorView: View {
             }
 
             if targets.isEmpty {
-                Text("Add lights to define what these buttons control.")
+                Text("Add optional individual lights alongside your Room Presets.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(targets.indices, id: \.self) { idx in
-                    let zh = targets[idx].zoneHref
+                ForEach(targets, id: \.zoneHref) { item in
+                    let zh = item.zoneHref
                     let label = appState.zoneByHref[zh].map { appState.lightFullDisplayName(for: $0) } ?? zh
                     TargetRowEditor(
-                        target: $targets[idx],
+                        target: Binding(
+                            get: { targets.first(where: { $0.zoneHref == zh }) ?? item },
+                            set: { newVal in
+                                if let i = targets.firstIndex(where: { $0.zoneHref == zh }) {
+                                    targets[i] = newVal
+                                }
+                            }
+                        ),
                         zoneName: label,
                         onRemove: {
-                            let href = targets[idx].zoneHref
-                            let groupHrefs = Set(appState.linkedLightGroup(for: href)?.zoneHrefs ?? [href])
+                            let groupHrefs = Set(appState.linkedLightGroup(for: zh)?.zoneHrefs ?? [zh])
                             targets.removeAll { groupHrefs.contains($0.zoneHref) }
                         }
                     )
@@ -5192,11 +5234,12 @@ struct ColdStartCalibrationSheet: View {
     private func runColdTest(_ target: Int) {
         testTask?.cancel()
         phase = .discharging(target: target)
-        appState.setLiveZoneLevel(zoneHref, level: 0, immediate: true)
+        appState.setLiveZoneLevel(zoneHref, level: 0, immediate: true, fadeSeconds: 0)
         testTask = Task {
-            try? await Task.sleep(for: .milliseconds(1400))
+            try? await Task.sleep(for: .milliseconds(2200))
             guard !Task.isCancelled else { return }
-            appState.setLiveZoneLevel(zoneHref, level: target, immediate: true)
+            // Use a realistic 2s fade matching real Lutron keypad scenes
+            appState.setLiveZoneLevel(zoneHref, level: target, immediate: true, fadeSeconds: 2.0)
             phase = .awaitingAnswer(target: target)
         }
     }

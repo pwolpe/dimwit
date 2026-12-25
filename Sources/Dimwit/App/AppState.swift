@@ -2373,7 +2373,7 @@ final class AppState {
         }
     }
 
-    func setLiveZoneLevel(_ zoneHref: String, level: Int, immediate: Bool = false) {
+    func setLiveZoneLevel(_ zoneHref: String, level: Int, immediate: Bool = false, fadeSeconds: Double? = nil) {
         let clamped = max(0, min(100, level))
 
         // Expand to all zones in the Linked Load Group so paired fixtures move together.
@@ -2400,7 +2400,7 @@ final class AppState {
                 dimThrottleTasks[href]?.cancel()
                 Task { @MainActor [weak self] in
                     do {
-                        try await client.setZoneLevel(zoneHref: href, level: clamped, isDimmed: isDimmed)
+                        try await client.setZoneLevel(zoneHref: href, level: clamped, isDimmed: isDimmed, fadeSeconds: fadeSeconds)
                     } catch {
                         self?.scheduleAutoReconnect()
                     }
@@ -2412,7 +2412,7 @@ final class AppState {
                     guard !Task.isCancelled, let self else { return }
                     self.lastDimSentAt[href] = Date()
                     do {
-                        try await client.setZoneLevel(zoneHref: href, level: clamped, isDimmed: isDimmed)
+                        try await client.setZoneLevel(zoneHref: href, level: clamped, isDimmed: isDimmed, fadeSeconds: fadeSeconds)
                     } catch {
                         self.scheduleAutoReconnect()
                     }
@@ -4161,12 +4161,13 @@ final class AppState {
         clearStatusBannerSoon()
     }
 
-    /// Preview/test a list of light targets live in the room.
+    /// Preview/test a list of light targets live in the room with authentic Lutron fade timing.
     func previewTargetsLive(_ targets: [BehaviorTarget]) {
         let expanded = expandLinkedLightTargets(targets)
         for t in expanded {
             let lvl = t.kind == .dimmed ? t.level : (t.switchedOn ? 100 : 0)
-            setLiveZoneLevel(t.zoneHref, level: lvl, immediate: true)
+            let fade: Double? = t.kind == .dimmed ? (Double(t.fadeTime) ?? 2.0) : nil
+            setLiveZoneLevel(t.zoneHref, level: lvl, immediate: true, fadeSeconds: fade)
         }
     }
 
