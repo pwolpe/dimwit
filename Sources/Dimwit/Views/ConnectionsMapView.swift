@@ -28,7 +28,6 @@ struct ConnectionsMapView: View {
         let leftItems = buildLeftColumnItems()
         let linkedBehaviors = appState.userStore.behaviors.filter { appState.linkedButtons(for: $0.id).count >= 2 }
         let activeTarget = resolveActiveTarget(leftItems: leftItems, linkedBehaviors: linkedBehaviors)
-        let hasAPIKey = !GeminiCopilotService.loadAPIKey().isEmpty
 
         VStack(spacing: 0) {
             // Top bar
@@ -50,31 +49,6 @@ struct ConnectionsMapView: View {
                 }
 
                 Spacer()
-
-                if hasAPIKey {
-                    Button {
-                        Task { await appState.generateAISceneSummaries(force: true) }
-                    } label: {
-                        HStack(spacing: 5) {
-                            if appState.isGeneratingSceneSummaries {
-                                ProgressView().controlSize(.mini)
-                            } else {
-                                Image(systemName: "sparkles")
-                                    .font(.caption2)
-                            }
-                            Text(appState.isGeneratingSceneSummaries ? "Summarizing…" : "AI Summaries")
-                                .font(.caption.weight(.medium))
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.purple.opacity(0.16), in: Capsule())
-                        .overlay(Capsule().stroke(Color.purple.opacity(0.4), lineWidth: 0.9))
-                        .foregroundStyle(.purple)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(appState.isGeneratingSceneSummaries)
-                    .help("Generate crisp 1-line plain-English summaries for every multi-light scene using Gemini")
-                }
 
                 Button {
                     appState.exportPrintableCheatSheet()
@@ -158,11 +132,6 @@ struct ConnectionsMapView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(red: 0.082, green: 0.092, blue: 0.112))
-            }
-        }
-        .task {
-            if !GeminiCopilotService.loadAPIKey().isEmpty {
-                await appState.generateAISceneSummaries(force: false)
             }
         }
     }
@@ -463,11 +432,10 @@ struct ConnectionsMapView: View {
             let assigns = assignments(for: target)
             let (affectedRooms, untouchedRooms) = roomImpacts(for: assigns)
             let summaryText = appState.sceneSummary(for: assigns)
-            let isAISummarized = appState.hasCachedAISummary(for: assigns)
 
             VStack(alignment: .leading, spacing: 16) {
                 // 1. Header + Plain-English Summary
-                targetHeaderCard(target: target, assigns: assigns, affectedRoomCount: affectedRooms.count, summaryText: summaryText, isAI: isAISummarized)
+                targetHeaderCard(target: target, assigns: assigns, affectedRoomCount: affectedRooms.count, summaryText: summaryText)
 
                 // 2. Interactive Mini Blast-Radius Floor Plan Heat Map
                 if !appState.apartment.rooms.isEmpty {
@@ -561,8 +529,7 @@ struct ConnectionsMapView: View {
         target: ActiveTarget,
         assigns: [PresetAssignment],
         affectedRoomCount: Int,
-        summaryText: String,
-        isAI: Bool
+        summaryText: String
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
@@ -661,9 +628,9 @@ struct ConnectionsMapView: View {
 
             // Crisp 1-line plain-English summary
             HStack(spacing: 7) {
-                Image(systemName: isAI ? "sparkles" : "text.alignleft")
+                Image(systemName: "text.alignleft")
                     .font(.caption)
-                    .foregroundStyle(isAI ? .purple : .secondary)
+                    .foregroundStyle(.secondary)
                 Text(summaryText)
                     .font(.callout)
                     .foregroundStyle(.primary.opacity(0.92))
@@ -814,7 +781,6 @@ struct ConnectionsMapView: View {
                     let assigns = btn.primaryPresetHref.flatMap { appState.assignmentsByPreset[$0] } ?? []
                     let (affected, _) = roomImpacts(for: assigns)
                     let summary = appState.sceneSummary(for: assigns)
-                    let isAI = appState.hasCachedAISummary(for: assigns)
 
                     Button {
                         appState.selection = .keypad(keypad.href)
@@ -841,17 +807,10 @@ struct ConnectionsMapView: View {
                                 .controlSize(.mini)
                             }
 
-                            HStack(spacing: 5) {
-                                if isAI {
-                                    Image(systemName: "sparkles")
-                                        .font(.caption2)
-                                        .foregroundStyle(.purple)
-                                }
-                                Text(summary)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.leading)
-                            }
+                            Text(summary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.leading)
 
                             if !affected.isEmpty {
                                 HStack(spacing: 5) {

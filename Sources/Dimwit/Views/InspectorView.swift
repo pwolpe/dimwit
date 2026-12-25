@@ -421,7 +421,6 @@ private struct ZoneInspectorView: View {
     @Environment(AppState.self) private var appState
     let zone: LutronZone
     @State private var showWholeHomeControllers = false
-    @State private var showColdStartCalibrator = false
 
     var body: some View {
         let _ = appState.mediaVersion
@@ -696,7 +695,10 @@ private struct ZoneInspectorView: View {
                                 Spacer()
 
                                 Button {
-                                    showColdStartCalibrator = true
+                                    appState.pendingColdStartCalibration = PendingColdStartCalibration(
+                                        zoneHref: primaryHref,
+                                        zoneTitle: titleForMedia
+                                    )
                                 } label: {
                                     Label("Find Min…", systemImage: "sparkles")
                                         .font(.caption2.weight(.semibold))
@@ -725,7 +727,10 @@ private struct ZoneInspectorView: View {
                                     .controlSize(.mini)
                                 }
                                 Button {
-                                    showColdStartCalibrator = true
+                                    appState.pendingColdStartCalibration = PendingColdStartCalibration(
+                                        zoneHref: primaryHref,
+                                        zoneTitle: titleForMedia
+                                    )
                                 } label: {
                                     Label("Find Min…", systemImage: "sparkles")
                                         .font(.caption2.weight(.semibold))
@@ -735,12 +740,6 @@ private struct ZoneInspectorView: View {
                                 .controlSize(.mini)
                                 .help("Run a cold-start binary search (Off → Test %) to find the exact flicker-free turn-on threshold")
                             }
-                        }
-                        .sheet(isPresented: $showColdStartCalibrator) {
-                            ColdStartCalibrationSheet(
-                                zoneHref: primaryHref,
-                                zoneTitle: titleForMedia
-                            )
                         }
                     }
                 }
@@ -2261,23 +2260,14 @@ private struct SelectedButtonDirectEditor: View {
                                     }
                                 }
 
-                                // Crisp 1-line plain-English summary (AI-cached or instant room summary)
+                                // Crisp 1-line instant room summary
                                 let liveAssigns = appState.presetHref(for: button, slot: activeSlot).flatMap { appState.assignmentsByPreset[$0] } ?? []
                                 if !liveAssigns.isEmpty {
-                                    let isAI = appState.hasCachedAISummary(for: liveAssigns)
-                                    HStack(alignment: .top, spacing: 4) {
-                                        if isAI {
-                                            Image(systemName: "sparkles")
-                                                .font(.system(size: 9))
-                                                .foregroundStyle(.purple)
-                                                .padding(.top, 2)
-                                        }
-                                        Text(appState.sceneSummary(for: liveAssigns))
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                    .padding(.top, 2)
+                                    Text(appState.sceneSummary(for: liveAssigns))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .padding(.top, 2)
                                 }
                             }
 
@@ -4549,7 +4539,7 @@ private struct LadderScaleSheet: View {
 
 // MARK: - Cold-Start Minimum Finder (Binary Search LED Driver Calibration!)
 
-private struct ColdStartCalibrationSheet: View {
+struct ColdStartCalibrationSheet: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
 

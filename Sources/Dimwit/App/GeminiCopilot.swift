@@ -225,9 +225,17 @@ enum GeminiCopilotService {
         throw lastErr
     }
 
-    /// Queries Gemini's live `/v1beta/models` endpoint to automatically choose the newest available Flash model
-    /// so Dimwit never breaks when Google retires older model versions.
+    private static let modelCacheLock = NSLock()
+    private static var cachedModelsByKey: [String: [String]] = [:]
+
+    /// Queries Gemini's live `/v1beta/models` endpoint (cached per session) to automatically choose
+    /// the newest available Flash model so Dimwit never breaks when Google retires older model versions.
     static func discoverAvailableFlashModels(apiKey: String) async -> [String] {
+        modelCacheLock.lock()
+        let hit = cachedModelsByKey[apiKey]
+        modelCacheLock.unlock()
+        if let hit, !hit.isEmpty { return hit }
+
         let fallbacks = [
             "gemini-3.8-flash",
             "gemini-3.5-flash",
@@ -288,6 +296,9 @@ enum GeminiCopilotService {
         for fb in fallbacks where !result.contains(fb) {
             result.append(fb)
         }
+        modelCacheLock.lock()
+        cachedModelsByKey[apiKey] = result
+        modelCacheLock.unlock()
         return result
     }
 
@@ -355,80 +366,5 @@ enum GeminiCopilotService {
             throw GeminiCopilotError.invalidResponse("Invalid UTF-8")
         }
         return try JSONDecoder().decode(CopilotReply.self, from: replyData)
-    }
-
-    /// Generates crisp, ultra-short (<= 14 words) plain-English summaries for keypad scenes in one batched Gemini Flash call.
-    static func summarizeScenes(
-        items: [(fingerprint: String, label: String, roomBreakdown: String)],
-        apiKey: String
-    ) async throws -> [String: String] {
-        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { throw GeminiCopilotError.missingAPIKey }
-        guard !items.isEmpty else { return [:] }
-
-        let instructions = """
-        You summarize Lutron RadioRA 3 keypad scenes for a homeowner so they can immediately understand each button at a glance.
-        For each scene ID, write ONE crisp, natural sentence (maximum 14 words) describing the mood and which rooms are affected or left untouched.
-        Avoid jargon like "zone" or "preset". Mention notable details (e.g. "leaves bedrooms untouched", "dims hallways to 15%", "turns off entire home").
-        Return ONLY valid JSON: {"summaries": {"<fingerprint>": "<1-line summary>"}}.
-        """
-
-        let payloadLines = items.map { item in
-            "ID: \(item.fingerprint)\nLabel: \(item.label)\nTargets: \(item.roomBreakdown)"
-        }.joined(separator: "\n---\n")
-
-        let candidateModels = await discoverAvailableFlashModels(apiKey: key)
-        var lastErr: Error = GeminiCopilotError.invalidResponse("No Gemini models available")
-
-        for model in candidateModels {
-            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent?key=\(key)") else {
-                continue
-            }
-            let reqBody: [String: Any] = [
-                "systemInstruction": ["parts": [["text": instructions]]],
-                "contents": [["role": "user", "parts": [["text": payloadLines]]]],
-                "generationConfig": [
-                    "responseMimeType": "application/json",
-                    "temperature": 0.2
-                ]
-            ]
-            var request = URLRequest(url: url)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.timeoutInterval = 35
-            request.httpBody = try JSONSerialization.data(withJSONObject: reqBody)
-
-            do {
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard let http = response as? HTTPURLResponse else { continue }
-                guard (200...299).contains(http.statusCode) else {
-                    let errText = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-                    lastErr = GeminiCopilotError.httpError(http.statusCode, String(errText.prefix(200)))
-                    if http.statusCode == 404 || http.statusCode == 400 || http.statusCode == 503 { continue }
-                    throw lastErr
-                }
-                guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let candidates = json["candidates"] as? [[String: Any]],
-                      let content = candidates.first?["content"] as? [String: Any],
-                      let parts = content["parts"] as? [[String: Any]],
-                      let rawText = parts.first?["text"] as? String else {
-                    continue
-                }
-                let cleaned = rawText
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .replacingOccurrences(of: "```json", with: "")
-                    .replacingOccurrences(of: "```", with: "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                guard let outData = cleaned.data(using: .utf8),
-                      let parsed = try JSONSerialization.jsonObject(with: outData) as? [String: Any],
-                      let map = parsed["summaries"] as? [String: String] else {
-                    continue
-                }
-                return map
-            } catch {
-                lastErr = error
-            }
-        }
-        throw lastErr
     }
 }

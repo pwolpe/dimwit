@@ -203,6 +203,9 @@ struct MainView: View {
             Color.clear.sheet(item: $state.pendingMirrorLink) { MirrorLinkConfirmSheet(pending: $0) }
             Color.clear.sheet(item: $state.pendingButtonLinkPicker) { LinkButtonPickerSheet(picker: $0) }
             Color.clear.sheet(item: $state.pendingButtonLink) { ButtonLinkConfirmSheet(pending: $0) }
+            Color.clear.sheet(item: $state.pendingColdStartCalibration) { req in
+                ColdStartCalibrationSheet(zoneHref: req.zoneHref, zoneTitle: req.zoneTitle)
+            }
             Color.clear.sheet(item: $state.pendingLinkedLightAudit) { LinkedLightsAuditSheet(audit: $0) }
             Color.clear.sheet(item: $state.lightboxRequest) { MediaLightboxSheet(request: $0) }
         }

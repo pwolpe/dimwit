@@ -103,6 +103,12 @@ struct BlueprintSnapResult: Equatable {
     let badge: String?
 }
 
+struct PendingColdStartCalibration: Identifiable {
+    let id = UUID()
+    let zoneHref: String
+    let zoneTitle: String
+}
+
 struct PendingButtonLinkPicker: Identifiable {
     let id = UUID()
     let keypadHref: String
@@ -290,13 +296,13 @@ final class AppState {
     var pendingMirrorLink: PendingMirrorLink?
     var pendingButtonLink: PendingButtonLink?
     var pendingButtonLinkPicker: PendingButtonLinkPicker?
+    var pendingColdStartCalibration: PendingColdStartCalibration?
     var pendingLinkedLightAudit: PendingLinkedLightAudit?
     var lightboxRequest: LightboxRequest?
     var locateSession: ActiveLocateSession?
     var photoMapperSession: PhotoMapperSession?
     var showDriftSheet: Bool = false
     var showAssistantSheet: Bool = false
-    var isGeneratingSceneSummaries: Bool = false
     var showPhantomKeypads: Bool = false
     var searchText: String = ""
     var mediaVersion: Int = 0              // Incremented on image upload/delete to refresh views immediately
@@ -317,8 +323,12 @@ final class AppState {
     private(set) var pointerByKey: [String: ButtonPointer] = [:] // "\(buttonHref)::\(slot)"
     private(set) var controllersByZone: [String: [ControllingButtonRef]] = [:]
     private(set) var syncStateByKey: [String: ButtonSyncState] = [:]
+    private(set) var linkedLightGroupByZoneHref: [String: LinkedLightGroup] = [:]
+    private(set) var cachedDisplayZones: [LutronZone] = []
+    private(set) var displayZonesByRoomId: [String: [LutronZone]] = [:]
 
     // MARK: - Private Infrastructure
+    private let persistenceQueue = DispatchQueue(label: "dimwit.persistence", qos: .utility)
     private var leapClient: LEAPClient?
     private var dimThrottleTasks: [String: Task<Void, Never>] = [:]
     private var lastDimSentAt: [String: Date] = [:]
@@ -1737,11 +1747,16 @@ final class AppState {
     }
 
     func saveUserStore() {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(userStore) {
-            try? data.write(to: userStoreURL, options: .atomic)
+        rebuildLightIndices()
+        let snapshot = userStore
+        let url = userStoreURL
+        persistenceQueue.async {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            if let data = try? encoder.encode(snapshot) {
+                try? data.write(to: url, options: .atomic)
+            }
         }
     }
 
@@ -1757,11 +1772,33 @@ final class AppState {
             zoneLevels: zoneLevels,
             cachedAt: Date()
         )
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(snap) {
-            try? data.write(to: systemCacheURL, options: .atomic)
+        let url = systemCacheURL
+        persistenceQueue.async {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            if let data = try? encoder.encode(snap) {
+                try? data.write(to: url, options: .atomic)
+            }
         }
+    }
+
+    private func rebuildLightIndices() {
+        var byZone: [String: LinkedLightGroup] = [:]
+        var secondary = Set<String>()
+        for grp in userStore.linkedLightGroups {
+            for (idx, zh) in grp.zoneHrefs.enumerated() {
+                byZone[zh] = grp
+                if idx > 0 { secondary.insert(zh) }
+            }
+        }
+        linkedLightGroupByZoneHref = byZone
+        let disp = zones.filter { !secondary.contains($0.href) }
+        cachedDisplayZones = disp
+        var byRoom: [String: [LutronZone]] = [:]
+        for z in disp {
+            byRoom[roomId(for: z), default: []].append(z)
+        }
+        displayZonesByRoomId = byRoom
     }
 
     // MARK: - O(1) Index Builder & Drift Engine
@@ -1769,6 +1806,7 @@ final class AppState {
     func rebuildIndices() {
         zoneByHref = Dictionary(uniqueKeysWithValues: zones.map { ($0.href, $0) })
         keypadByHref = Dictionary(uniqueKeysWithValues: keypads.map { ($0.href, $0) })
+        rebuildLightIndices()
 
         var btns: [String: LutronButton] = [:]
         for kp in keypads {
@@ -2243,23 +2281,23 @@ final class AppState {
     // MARK: - Linked Lights (2+ circuits behaving as 1 unified light)
 
     func linkedLightGroup(for zoneHref: String) -> LinkedLightGroup? {
-        userStore.linkedLightGroups.first { $0.zoneHrefs.contains(zoneHref) }
+        linkedLightGroupByZoneHref[zoneHref]
     }
 
     /// Canonical representative zoneHref for a zone (returns the first member of its LinkedLightGroup if linked).
     func primaryZoneHref(for zoneHref: String) -> String {
-        linkedLightGroup(for: zoneHref)?.zoneHrefs.first ?? zoneHref
+        linkedLightGroupByZoneHref[zoneHref]?.zoneHrefs.first ?? zoneHref
     }
 
     /// True if this zone is a non-primary member of a LinkedLightGroup (so unified lists show the group once).
     func isSecondaryLinkedZone(_ zoneHref: String) -> Bool {
-        guard let grp = linkedLightGroup(for: zoneHref), let first = grp.zoneHrefs.first else { return false }
+        guard let grp = linkedLightGroupByZoneHref[zoneHref], let first = grp.zoneHrefs.first else { return false }
         return zoneHref != first
     }
 
-    /// Deduplicated light list: 1 entry per unlinked light, 1 entry per LinkedLightGroup.
+    /// Deduplicated light list: 1 entry per unlinked light, 1 entry per LinkedLightGroup (O(1) cached).
     var displayZones: [LutronZone] {
-        zones.filter { !isSecondaryLinkedZone($0.href) }
+        cachedDisplayZones
     }
 
     /// User-facing light name: returns the combined group name when linked, or the RA3 zone name when unlinked.
@@ -4453,13 +4491,19 @@ final class AppState {
     }
 
     func roomLiveBrightness(forFloorPlanRoom fpRoomId: String) -> (brightness: Double, anyOn: Bool, avgPercent: Int, litCount: Int, isOccupied: Bool) {
-        let rIds = Set(userStore.floorPlanRoomLinks[fpRoomId] ?? [])
+        let rIds = userStore.floorPlanRoomLinks[fpRoomId] ?? []
         guard !rIds.isEmpty else { return (0, false, 0, 0, false) }
 
-        let matchingZones = displayZones.filter { z in
-            rIds.contains(roomId(for: z)) && !isFanOrUnsafeToPulse(z)
+        var matchingZones: [LutronZone] = []
+        var occupied = false
+        for rId in rIds {
+            if areaOccupancy[rId]?.lowercased() == "occupied" { occupied = true }
+            if let list = displayZonesByRoomId[rId] {
+                for z in list where !isFanOrUnsafeToPulse(z) {
+                    matchingZones.append(z)
+                }
+            }
         }
-        let occupied = rIds.contains { areaOccupancy[$0]?.lowercased() == "occupied" }
         guard !matchingZones.isEmpty else { return (0, false, 0, 0, occupied) }
 
         if let previewMap = previewButtonTargets {
@@ -4490,10 +4534,9 @@ final class AppState {
     }
 
     func roomLiveAverage(forRoom roomId: String) -> (avgPercent: Int, anyOn: Bool) {
-        let matchingZones = displayZones.filter { self.roomId(for: $0) == roomId && !isFanOrUnsafeToPulse($0) }
-        guard !matchingZones.isEmpty else { return (0, false) }
+        guard let list = displayZonesByRoomId[roomId], !list.isEmpty else { return (0, false) }
         var litLevels: [Int] = []
-        for z in matchingZones {
+        for z in list where !isFanOrUnsafeToPulse(z) {
             let lvl = zoneLevels[primaryZoneHref(for: z.href)] ?? 0
             if lvl > 0 { litLevels.append(lvl) }
         }
@@ -4997,31 +5040,10 @@ final class AppState {
         return rooms.count >= 3
     }
 
-    /// Deterministic fingerprint of a button's light assignments so cached AI summaries auto-invalidate on edits
-    /// and identical mirrored/linked buttons share a single cached summary!
-    func sceneFingerprint(for assignments: [PresetAssignment]) -> String {
-        guard !assignments.isEmpty else { return "" }
-        let sorted = assignments.sorted { $0.zoneHref < $1.zoneHref }
-        return sorted.map { a in
-            let v = a.kind == .dimmed ? "\(a.level ?? 0)" : ((a.switchedOn ?? false) ? "ON" : "OFF")
-            return "\(a.zoneHref)=\(v)"
-        }.joined(separator: ";")
-    }
-
-    /// Returns cached Gemini 1-line summary if available, or an instant crisp room-level summary fallback.
+    /// Instant (<0.1ms) plain-English summary of any keypad button or scene.
     func sceneSummary(for assignments: [PresetAssignment]) -> String {
         guard !assignments.isEmpty else { return "No lights assigned yet." }
-        let fp = sceneFingerprint(for: assignments)
-        if let cached = userStore.aiSceneSummaries[fp], !cached.isEmpty {
-            return cached
-        }
         return deterministicRoomSummary(for: assignments)
-    }
-
-    func hasCachedAISummary(for assignments: [PresetAssignment]) -> Bool {
-        let fp = sceneFingerprint(for: assignments)
-        guard !fp.isEmpty else { return false }
-        return userStore.aiSceneSummaries[fp] != nil
     }
 
     func deterministicRoomSummary(for assignments: [PresetAssignment]) -> String {
@@ -5076,65 +5098,12 @@ final class AppState {
         }
         let avg = Int((Double(levels.reduce(0, +)) / Double(max(1, levels.count))).rounded())
         let offCount = assignments.count - lit.count
-        let roomPhrase = roomNames.count <= 2
-            ? roomNames.joined(separator: " & ")
+        let roomPhrase = roomNames.count <= 3
+            ? roomNames.joined(separator: ", ")
             : "\(roomNames.count) rooms"
         if offCount == 0 {
             return "\(roomPhrase): \(lit.count) light\(lit.count == 1 ? "" : "s") on (avg \(avg)%)."
         }
         return "\(roomPhrase): \(lit.count) on (avg \(avg)%), \(offCount) off."
-    }
-
-    /// Batched Gemini Flash generation for crisp 1-line plain-English summaries of every multi-light keypad scene.
-    func generateAISceneSummaries(force: Bool = false) async {
-        let apiKey = GeminiCopilotService.loadAPIKey()
-        guard !apiKey.isEmpty else { return }
-        guard !isGeneratingSceneSummaries else { return }
-
-        var pending: [(fingerprint: String, label: String, roomBreakdown: String)] = []
-        var seenFP = Set<String>()
-
-        for kp in primaryKeypads {
-            for btn in kp.programmedButtons {
-                guard let pHref = btn.primaryPresetHref,
-                      let assigns = assignmentsByPreset[pHref],
-                      assigns.count >= 2 else { continue }
-                let fp = sceneFingerprint(for: assigns)
-                guard !fp.isEmpty, seenFP.insert(fp).inserted else { continue }
-                if !force, userStore.aiSceneSummaries[fp] != nil { continue }
-
-                var byRoom: [String: [String]] = [:]
-                for a in assigns {
-                    guard let z = zoneByHref[a.zoneHref] else { continue }
-                    byRoom[roomName(for: z), default: []].append("\(z.name)=\(a.summaryValue)")
-                }
-                let breakdown = byRoom.keys.sorted().map { r in
-                    "\(r) [\(byRoom[r]!.joined(separator: ", "))]"
-                }.joined(separator: "; ")
-
-                let label = "\(roomName(for: kp)) · \(displayName(for: kp)) · \(btn.displayLabel)"
-                pending.append((fingerprint: fp, label: label, roomBreakdown: breakdown))
-            }
-        }
-
-        guard !pending.isEmpty else { return }
-        isGeneratingSceneSummaries = true
-        defer { isGeneratingSceneSummaries = false }
-
-        do {
-            // Chunk in batches of 20 so responses stay super fast & crisp
-            for start in stride(from: 0, to: pending.count, by: 20) {
-                let batch = Array(pending[start..<min(pending.count, start + 20)])
-                let result = try await GeminiCopilotService.summarizeScenes(items: batch, apiKey: apiKey)
-                for (fp, summary) in result where !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    userStore.aiSceneSummaries[fp] = summary.trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-            }
-            saveUserStore()
-            statusBanner = "Updated AI scene summaries"
-            clearStatusBannerSoon()
-        } catch {
-            lastError = error.localizedDescription
-        }
     }
 }
