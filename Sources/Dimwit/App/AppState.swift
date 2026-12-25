@@ -2642,7 +2642,10 @@ final class AppState {
     func isFanOrUnsafeToPulse(_ zone: LutronZone) -> Bool {
         let lowerName = zone.name.lowercased()
         let lowerType = zone.controlType.lowercased()
-        return lowerName.contains("fan") || lowerType.contains("fan")
+        if lowerName.contains("fan") || lowerType.contains("fan") { return true }
+        if lowerName.contains("sound") || lowerName.contains("exhaust") { return true }
+        if lowerName.contains("unused") || lowerName.contains("heater") || lowerName.contains("humidifier") { return true }
+        return false
     }
 
     func canIdentifyDevice(_ keypad: LutronKeypadDevice) -> Bool {
@@ -4449,52 +4452,53 @@ final class AppState {
         clearStatusBannerSoon()
     }
 
-    func roomLiveBrightness(forFloorPlanRoom fpRoomId: String) -> (brightness: Double, anyOn: Bool, avgPercent: Int, isOccupied: Bool) {
+    func roomLiveBrightness(forFloorPlanRoom fpRoomId: String) -> (brightness: Double, anyOn: Bool, avgPercent: Int, litCount: Int, isOccupied: Bool) {
         let rIds = Set(userStore.floorPlanRoomLinks[fpRoomId] ?? [])
-        guard !rIds.isEmpty else { return (0, false, 0, false) }
+        guard !rIds.isEmpty else { return (0, false, 0, 0, false) }
 
-        let matchingZones = zones.filter { z in
+        let matchingZones = displayZones.filter { z in
             rIds.contains(roomId(for: z)) && !isFanOrUnsafeToPulse(z)
         }
         let occupied = rIds.contains { areaOccupancy[$0]?.lowercased() == "occupied" }
-        guard !matchingZones.isEmpty else { return (0, false, 0, occupied) }
+        guard !matchingZones.isEmpty else { return (0, false, 0, 0, occupied) }
 
         if let previewMap = previewButtonTargets {
-            let affected = matchingZones.filter { previewMap[$0.href] != nil }
-            guard !affected.isEmpty else { return (0, false, 0, false) }
-            var total = 0
-            var anyOn = false
+            let affected = matchingZones.filter { previewMap[primaryZoneHref(for: $0.href)] != nil }
+            guard !affected.isEmpty else { return (0, false, 0, 0, false) }
+            var litLevels: [Int] = []
             for z in affected {
-                let lvl = previewMap[z.href] ?? 0
-                total += lvl
-                if lvl > 0 { anyOn = true }
+                let lvl = previewMap[primaryZoneHref(for: z.href)] ?? 0
+                if lvl > 0 { litLevels.append(lvl) }
             }
-            let avg = Int(round(Double(total) / Double(affected.count)))
-            return (Double(avg) / 100.0, anyOn, avg, false)
+            guard !litLevels.isEmpty else { return (0, false, 0, 0, false) }
+            let litAvg = Int(round(Double(litLevels.reduce(0, +)) / Double(litLevels.count)))
+            let coverage = Double(litLevels.count) / Double(affected.count)
+            let glow = min(1.0, (Double(litAvg) / 100.0) * (0.35 + 0.65 * coverage))
+            return (glow, true, litAvg, litLevels.count, false)
         }
 
-        var total = 0
-        var anyOn = false
+        var litLevels: [Int] = []
         for z in matchingZones {
-            let lvl = zoneLevels[z.href] ?? 0
-            total += lvl
-            if lvl > 0 { anyOn = true }
+            let lvl = zoneLevels[primaryZoneHref(for: z.href)] ?? 0
+            if lvl > 0 { litLevels.append(lvl) }
         }
-        let avg = Int(round(Double(total) / Double(matchingZones.count)))
-        return (Double(avg) / 100.0, anyOn, avg, occupied)
+        guard !litLevels.isEmpty else { return (0, false, 0, 0, occupied) }
+        let litAvg = Int(round(Double(litLevels.reduce(0, +)) / Double(litLevels.count)))
+        let coverage = Double(litLevels.count) / Double(matchingZones.count)
+        let glow = min(1.0, (Double(litAvg) / 100.0) * (0.35 + 0.65 * coverage))
+        return (glow, true, litAvg, litLevels.count, occupied)
     }
 
     func roomLiveAverage(forRoom roomId: String) -> (avgPercent: Int, anyOn: Bool) {
-        let matchingZones = zones.filter { self.roomId(for: $0) == roomId && !isFanOrUnsafeToPulse($0) }
+        let matchingZones = displayZones.filter { self.roomId(for: $0) == roomId && !isFanOrUnsafeToPulse($0) }
         guard !matchingZones.isEmpty else { return (0, false) }
-        var total = 0
-        var anyOn = false
+        var litLevels: [Int] = []
         for z in matchingZones {
-            let lvl = zoneLevels[z.href] ?? 0
-            total += lvl
-            if lvl > 0 { anyOn = true }
+            let lvl = zoneLevels[primaryZoneHref(for: z.href)] ?? 0
+            if lvl > 0 { litLevels.append(lvl) }
         }
-        return (Int(round(Double(total) / Double(matchingZones.count))), anyOn)
+        guard !litLevels.isEmpty else { return (0, false) }
+        return (Int(round(Double(litLevels.reduce(0, +)) / Double(litLevels.count))), true)
     }
 
     func setRoomLiveLevel(roomId: String, level: Int, immediate: Bool = false) {

@@ -1271,9 +1271,9 @@ struct FloorPlanCanvasView: View {
                 ctx.draw(resolved, at: CGPoint(x: pt.x, y: startY + CGFloat(idx) * lineHeight), anchor: .center)
             }
 
-            if live.anyOn && t.scale > 8 {
+            if live.litCount > 0 && t.scale > 8 {
                 let sub = ctx.resolve(
-                    Text("\(live.avgPercent)%")
+                    Text("\(live.litCount) on")
                         .font(.system(size: max(7.0, fontSize - 1.2), weight: .bold, design: .rounded))
                         .foregroundStyle(Color.amberAccent.opacity(0.82))
                 )
