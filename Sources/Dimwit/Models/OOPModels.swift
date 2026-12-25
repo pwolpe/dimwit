@@ -26,20 +26,84 @@ struct BehaviorTarget: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// An OOP-style Shared Lighting Behavior ("Class") that multiple physical keypad buttons can point to.
+/// A named, reusable lighting preset owned by a single Room (may target all or a subset of the room's lights).
+struct RoomPreset: Codable, Identifiable, Hashable, Sendable {
+    let id: UUID
+    var roomId: String            // DimwitRoom.id (Lutron areaHref or CustomRoom.id)
+    var name: String              // e.g. "Bright", "Dinner", "Lounge", "Bedtime", "Off"
+    var targets: [BehaviorTarget] // Zones within this room (untouched zones stay untouched)
+    var updatedAt: Date
+
+    init(
+        id: UUID = UUID(),
+        roomId: String,
+        name: String,
+        targets: [BehaviorTarget] = [],
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.roomId = roomId
+        self.name = name
+        self.targets = targets
+        self.updatedAt = updatedAt
+    }
+
+    /// Automatic SF Symbol inferred from the preset name (zero icon-picker clutter).
+    var autoSymbol: String {
+        RoomPreset.inferredSymbol(for: name, isAllOff: isAllOff)
+    }
+
+    var isAllOff: Bool {
+        !targets.isEmpty && targets.allSatisfy { $0.kind == .dimmed ? $0.level == 0 : !$0.switchedOn }
+    }
+
+    static func inferredSymbol(for name: String, isAllOff: Bool = false) -> String {
+        let n = name.lowercased()
+        if isAllOff || (n.contains("off") && !n.contains("office")) { return "power" }
+        if n.contains("away") { return "figure.walk" }
+        if n.contains("clean") || n.contains("all on") || n.contains("full") { return "sun.max.fill" }
+        if n.contains("bright") || n.contains("day") || n.contains("morning") || n.contains("home") { return "sun.max" }
+        if n.contains("dinner") || n.contains("dine") || n.contains("cook") || n.contains("meal") { return "fork.knife" }
+        if n.contains("party") || n.contains("entertain") || n.contains("cocktail") { return "sparkles" }
+        if n.contains("lounge") || n.contains("relax") || n.contains("evening") || n.contains("cozy") { return "flame" }
+        if n.contains("movie") || n.contains("tv") || n.contains("cinema") { return "tv" }
+        if n.contains("night") || n.contains("bed") || n.contains("sleep") || n.contains("low") || n.contains("dim") { return "moon.stars" }
+        if n.contains("closet") { return "door.left.hand.closed" }
+        if n.contains("fan") { return "fan" }
+        if n.contains("sound") { return "speaker.wave.2" }
+        return "lightbulb.fill"
+    }
+}
+
+/// A typed reference binding a Room to one of its RoomPresets inside a Scene or Button.
+struct RoomPresetBinding: Codable, Identifiable, Hashable, Sendable {
+    var roomId: String
+    var presetId: UUID
+
+    var id: String { roomId }
+}
+
+/// An OOP-style Shared Lighting Scene ("Class") that 0, 1, or many physical keypad buttons can point to.
+/// Supports 1-level composition: optional RoomPresetBindings + direct zone targets.
 struct LightingBehavior: Codable, Identifiable, Hashable, Sendable {
     let id: UUID
     var name: String
     var colorHex: String
     var notes: String
+    var roomPresetRefs: [RoomPresetBinding]
     var targets: [BehaviorTarget]
     var updatedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, colorHex, notes, roomPresetRefs, targets, updatedAt
+    }
 
     init(
         id: UUID = UUID(),
         name: String,
         colorHex: String = "#F59E0B",
         notes: String = "",
+        roomPresetRefs: [RoomPresetBinding] = [],
         targets: [BehaviorTarget] = [],
         updatedAt: Date = Date()
     ) {
@@ -47,12 +111,28 @@ struct LightingBehavior: Codable, Identifiable, Hashable, Sendable {
         self.name = name
         self.colorHex = colorHex
         self.notes = notes
+        self.roomPresetRefs = roomPresetRefs
         self.targets = targets
         self.updatedAt = updatedAt
     }
 
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex) ?? "#F59E0B"
+        notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        roomPresetRefs = try c.decodeIfPresent([RoomPresetBinding].self, forKey: .roomPresetRefs) ?? []
+        targets = try c.decodeIfPresent([BehaviorTarget].self, forKey: .targets) ?? []
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
+
     var swiftColor: Color {
         Color(hex: colorHex)
+    }
+
+    var autoSymbol: String {
+        RoomPreset.inferredSymbol(for: name)
     }
 }
 
@@ -106,11 +186,11 @@ struct ButtonPointer: Codable, Identifiable, Hashable, Sendable {
         excludedZoneHrefs = try c.decodeIfPresent([String].self, forKey: .excludedZoneHrefs) ?? []
     }
 
-    /// Resolves effective targets for this button: (base.targets - excludedZoneHrefs) merged with overrides.
-    func resolvedTargets(from base: LightingBehavior) -> [BehaviorTarget] {
+    /// Resolves effective targets for this button from an already-compiled base target list.
+    func resolvedTargets(fromCompiledBase baseTargets: [BehaviorTarget]) -> [BehaviorTarget] {
         let excluded = Set(excludedZoneHrefs)
         var map: [String: BehaviorTarget] = [:]
-        for t in base.targets where !excluded.contains(t.zoneHref) {
+        for t in baseTargets where !excluded.contains(t.zoneHref) {
             map[t.zoneHref] = t
         }
         for ov in overrides {
@@ -119,9 +199,14 @@ struct ButtonPointer: Codable, Identifiable, Hashable, Sendable {
         return map.values.sorted { $0.zoneHref < $1.zoneHref }
     }
 
-    /// Computes minimal (overrides, excludedZoneHrefs) delta between a desired target list and a shared base.
-    static func computeOverrides(desired: [BehaviorTarget], base: LightingBehavior) -> (overrides: [BehaviorTarget], excluded: [String]) {
-        let baseMap = Dictionary(uniqueKeysWithValues: base.targets.map { ($0.zoneHref, $0) })
+    /// Resolves effective targets for this button: (base.targets - excludedZoneHrefs) merged with overrides.
+    func resolvedTargets(from base: LightingBehavior) -> [BehaviorTarget] {
+        resolvedTargets(fromCompiledBase: base.targets)
+    }
+
+    /// Computes minimal (overrides, excludedZoneHrefs) delta between a desired target list and a compiled base target list.
+    static func computeOverrides(desired: [BehaviorTarget], compiledBase: [BehaviorTarget]) -> (overrides: [BehaviorTarget], excluded: [String]) {
+        let baseMap = Dictionary(uniqueKeysWithValues: compiledBase.map { ($0.zoneHref, $0) })
         let desiredMap = Dictionary(uniqueKeysWithValues: desired.map { ($0.zoneHref, $0) })
 
         var overrides: [BehaviorTarget] = []
@@ -141,6 +226,11 @@ struct ButtonPointer: Codable, Identifiable, Hashable, Sendable {
 
         let excluded = baseMap.keys.filter { desiredMap[$0] == nil }.sorted()
         return (overrides, excluded)
+    }
+
+    /// Computes minimal (overrides, excludedZoneHrefs) delta between a desired target list and a shared base.
+    static func computeOverrides(desired: [BehaviorTarget], base: LightingBehavior) -> (overrides: [BehaviorTarget], excluded: [String]) {
+        computeOverrides(desired: desired, compiledBase: base.targets)
     }
 }
 
@@ -420,6 +510,8 @@ struct DimwitUserStore: Codable, Sendable {
     var host: String = ""
     var certsDirectory: String = ""
     var behaviors: [LightingBehavior] = []
+    var roomPresets: [RoomPreset] = []
+    var buttonRoomBindings: [String: [RoomPresetBinding]] = [:] // "\(buttonHref)::\(slot.rawValue)" -> room preset bindings
     var pointers: [ButtonPointer] = []
     var mirrorGroups: [KeypadMirrorGroup] = []
     var linkedLightGroups: [LinkedLightGroup] = []
@@ -446,7 +538,7 @@ struct DimwitUserStore: Codable, Sendable {
     var dismissedAuditIds: [String] = []                    // Smart Audit finding IDs intentionally dismissed by user
 
     enum CodingKeys: String, CodingKey {
-        case host, certsDirectory, behaviors, pointers, mirrorGroups, linkedLightGroups
+        case host, certsDirectory, behaviors, roomPresets, buttonRoomBindings, pointers, mirrorGroups, linkedLightGroups
         case zonePins, zoneFixtures, keypadPins, mediaByEntity
         case customDeviceNames, customFloorPlanRoomNames
         case customRooms, hiddenAreaHrefs, zoneRoomOverrides, keypadRoomOverrides
@@ -463,6 +555,8 @@ struct DimwitUserStore: Codable, Sendable {
         host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
         certsDirectory = try c.decodeIfPresent(String.self, forKey: .certsDirectory) ?? ""
         behaviors = try c.decodeIfPresent([LightingBehavior].self, forKey: .behaviors) ?? []
+        roomPresets = try c.decodeIfPresent([RoomPreset].self, forKey: .roomPresets) ?? []
+        buttonRoomBindings = try c.decodeIfPresent([String: [RoomPresetBinding]].self, forKey: .buttonRoomBindings) ?? [:]
         pointers = try c.decodeIfPresent([ButtonPointer].self, forKey: .pointers) ?? []
         mirrorGroups = try c.decodeIfPresent([KeypadMirrorGroup].self, forKey: .mirrorGroups) ?? []
         linkedLightGroups = try c.decodeIfPresent([LinkedLightGroup].self, forKey: .linkedLightGroups) ?? []

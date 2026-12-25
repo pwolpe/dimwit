@@ -26,7 +26,7 @@ struct ConnectionsMapView: View {
 
     var body: some View {
         let leftItems = buildLeftColumnItems()
-        let linkedBehaviors = appState.userStore.behaviors.filter { appState.linkedButtons(for: $0.id).count >= 2 }
+        let linkedBehaviors = appState.userStore.behaviors
         let activeTarget = resolveActiveTarget(leftItems: leftItems, linkedBehaviors: linkedBehaviors)
 
         VStack(spacing: 0) {
@@ -86,7 +86,7 @@ struct ConnectionsMapView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         if !linkedBehaviors.isEmpty {
                             VStack(alignment: .leading, spacing: 7) {
-                                sectionLabel("LINKED BUTTONS", detail: "\(linkedBehaviors.count)")
+                                sectionLabel("SCENES", detail: "\(linkedBehaviors.count)")
                                 ForEach(linkedBehaviors) { beh in
                                     linkedBehaviorRow(beh)
                                 }
@@ -196,7 +196,7 @@ struct ConnectionsMapView: View {
     private func assignments(for target: ActiveTarget) -> [PresetAssignment] {
         switch target {
         case .behavior(let beh):
-            return beh.targets.map { t in
+            return appState.compiledTargets(for: beh).map { t in
                 PresetAssignment(
                     href: "",
                     presetHref: "",
@@ -286,14 +286,15 @@ struct ConnectionsMapView: View {
     private func linkedBehaviorRow(_ beh: LightingBehavior) -> some View {
         let links = appState.linkedButtons(for: beh.id)
         let isSelected = appState.selection == .behavior(beh.id)
-        let roomCnt = Set(beh.targets.compactMap { appState.zoneByHref[$0.zoneHref] }.map { appState.roomId(for: $0) }).count
+        let compiled = appState.compiledTargets(for: beh)
+        let roomCnt = Set(compiled.compactMap { appState.zoneByHref[$0.zoneHref] }.map { appState.roomId(for: $0) }).count
 
         return Button {
             appState.selection = .behavior(beh.id)
             expandedRoomIds = []
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: "infinity")
+                Image(systemName: links.isEmpty ? beh.autoSymbol : "infinity")
                     .font(.caption.bold())
                     .foregroundStyle(beh.swiftColor)
                 VStack(alignment: .leading, spacing: 2) {
@@ -301,7 +302,9 @@ struct ConnectionsMapView: View {
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text("\(links.count) buttons → \(roomCnt) room\(roomCnt == 1 ? "" : "s")")
+                    Text(links.isEmpty
+                         ? "Unmapped → \(roomCnt) room\(roomCnt == 1 ? "" : "s")"
+                         : "\(links.count) button\(links.count == 1 ? "" : "s") → \(roomCnt) room\(roomCnt == 1 ? "" : "s")")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
