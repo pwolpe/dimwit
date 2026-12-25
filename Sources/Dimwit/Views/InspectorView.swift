@@ -2257,10 +2257,19 @@ private struct SelectedButtonDirectEditor: View {
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(2)
                                         }
-                                        Image(systemName: "pencil")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                        Label("Engraving", systemImage: "pencil")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.cyan)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 3)
+                                            .background(Color.cyan.opacity(0.14), in: Capsule())
+                                            .overlay(
+                                                Capsule()
+                                                    .stroke(Color.cyan.opacity(0.32), lineWidth: 1)
+                                                    .allowsHitTesting(false)
+                                            )
                                     }
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .help("Edit Lutron engraving, alignment, icon, or leave blank")
@@ -2359,7 +2368,7 @@ private struct SelectedButtonDirectEditor: View {
                             Button {
                                 showEngravingEditor = true
                             } label: {
-                                HStack(spacing: 4) {
+                                HStack(spacing: 5) {
                                     if let icon = engStyle.icon {
                                         Image(systemName: icon.symbol)
                                             .font(.caption)
@@ -2369,12 +2378,24 @@ private struct SelectedButtonDirectEditor: View {
                                         .font(.headline)
                                         .foregroundStyle(isBlank ? .secondary : .primary)
                                         .lineLimit(1)
-                                    Image(systemName: "pencil")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                                        .truncationMode(.tail)
+                                    Label("Engrave", systemImage: "pencil")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.cyan)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.cyan.opacity(0.14), in: Capsule())
+                                        .overlay(
+                                            Capsule()
+                                                .stroke(Color.cyan.opacity(0.32), lineWidth: 1)
+                                                .allowsHitTesting(false)
+                                        )
+                                        .fixedSize()
                                 }
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .help("Edit Lutron button engraving, alignment, icon, or export order sheet")
                             .popover(isPresented: $showEngravingEditor, arrowEdge: .leading) {
                                 EngravingEditorView(keypad: keypad, button: button) {
                                     showEngravingEditor = false
