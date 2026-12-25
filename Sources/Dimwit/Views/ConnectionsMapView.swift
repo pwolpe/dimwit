@@ -217,7 +217,7 @@ struct ConnectionsMapView: View {
     }
 
     private func roomImpacts(for assigns: [PresetAssignment]) -> (affected: [BlastRadiusRoomImpact], untouched: [DimwitRoom]) {
-        var byRoom: [String: [(zone: LutronZone, valueText: String, numericLevel: Int, isOn: Bool)]] = [:]
+        var byRoom: [String: [(zone: LutronZone, valueText: String, numericLevel: Int, isOn: Bool, isUtility: Bool)]] = [:]
         var seenZones = Set<String>()
 
         for a in assigns {
@@ -228,7 +228,8 @@ struct ConnectionsMapView: View {
             let rid = appState.roomId(for: displayZone)
             let isOn = a.kind == .dimmed ? ((a.level ?? 0) > 0) : (a.switchedOn ?? false)
             let numeric = a.kind == .dimmed ? (a.level ?? 0) : ((a.switchedOn ?? false) ? 100 : 0)
-            byRoom[rid, default: []].append((displayZone, a.summaryValue, numeric, isOn))
+            let isUtil = appState.isFanOrUnsafeToPulse(displayZone)
+            byRoom[rid, default: []].append((displayZone, a.summaryValue, numeric, isOn, isUtil))
         }
 
         let affected: [BlastRadiusRoomImpact] = byRoom.map { (rid, list) in
@@ -848,22 +849,31 @@ struct ConnectionsMapView: View {
 fileprivate struct BlastRadiusRoomImpact: Identifiable {
     let id: String // DimwitRoom.id
     let roomName: String
-    let entries: [(zone: LutronZone, valueText: String, numericLevel: Int, isOn: Bool)]
+    let entries: [(zone: LutronZone, valueText: String, numericLevel: Int, isOn: Bool, isUtility: Bool)]
 
-    var litCount: Int { entries.filter(\.isOn).count }
-    var offCount: Int { entries.count - litCount }
+    var lightEntries: [(zone: LutronZone, valueText: String, numericLevel: Int, isOn: Bool, isUtility: Bool)] {
+        entries.filter { !$0.isUtility }
+    }
+    var litCount: Int { lightEntries.filter(\.isOn).count }
+    var offCount: Int { lightEntries.count - litCount }
     var anyOn: Bool { litCount > 0 }
+    var activeUtilityNames: [String] { entries.filter { $0.isUtility && $0.isOn }.map(\.zone.name) }
 
     var avgLitPercent: Int {
-        let lit = entries.filter(\.isOn)
+        let lit = lightEntries.filter(\.isOn)
         guard !lit.isEmpty else { return 0 }
         let sum = lit.map(\.numericLevel).reduce(0, +)
         return Int((Double(sum) / Double(lit.count)).rounded())
     }
 
     var badgeText: String {
-        if !anyOn { return "All Off" }
-        let litLevels = entries.filter(\.isOn).map(\.numericLevel)
+        if !anyOn {
+            if let firstUtil = activeUtilityNames.first {
+                return "Lights Off · \(firstUtil) On"
+            }
+            return "All Off"
+        }
+        let litLevels = lightEntries.filter(\.isOn).map(\.numericLevel)
         let lo = litLevels.min() ?? 0
         let hi = litLevels.max() ?? 100
         if offCount == 0 {

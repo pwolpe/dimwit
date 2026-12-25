@@ -190,26 +190,27 @@ struct MainView: View {
                 .keyboardShortcut("r", modifiers: .command)
             }
         }
-        .background(sheetHosts)
-        .preferredColorScheme(.dark)
-    }
-
-    @ViewBuilder
-    private var sheetHosts: some View {
-        @Bindable var state = appState
-        ZStack {
-            Color.clear.sheet(isPresented: $state.showDriftSheet) { DriftSheetView() }
-            Color.clear.sheet(isPresented: $state.showAssistantSheet) { CopilotSheetView() }
-            Color.clear.sheet(item: $state.pendingMirrorLink) { MirrorLinkConfirmSheet(pending: $0) }
-            Color.clear.sheet(item: $state.pendingButtonLinkPicker) { LinkButtonPickerSheet(picker: $0) }
-            Color.clear.sheet(item: $state.pendingButtonLink) { ButtonLinkConfirmSheet(pending: $0) }
-            Color.clear.sheet(item: $state.pendingColdStartCalibration) { req in
+        .sheet(item: $state.activeSheet) { sheet in
+            switch sheet {
+            case .drift:
+                DriftSheetView()
+            case .assistant:
+                CopilotSheetView()
+            case .mirrorLink(let pending):
+                MirrorLinkConfirmSheet(pending: pending)
+            case .buttonLinkPicker(let picker):
+                LinkButtonPickerSheet(picker: picker)
+            case .buttonLink(let pending):
+                ButtonLinkConfirmSheet(pending: pending)
+            case .coldStartCalibration(let req):
                 ColdStartCalibrationSheet(zoneHref: req.zoneHref, zoneTitle: req.zoneTitle)
+            case .linkedLightAudit(let audit):
+                LinkedLightsAuditSheet(audit: audit)
+            case .lightbox(let req):
+                MediaLightboxSheet(request: req)
             }
-            Color.clear.sheet(item: $state.pendingLinkedLightAudit) { LinkedLightsAuditSheet(audit: $0) }
-            Color.clear.sheet(item: $state.lightboxRequest) { MediaLightboxSheet(request: $0) }
         }
-        .allowsHitTesting(false)
+        .preferredColorScheme(.dark)
     }
 
     private var statusDotColor: Color {

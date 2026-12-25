@@ -207,8 +207,10 @@ struct CopilotSheetView: View {
         switch action {
         case .fixLinkedLight(let groupId):
             if let grp = appState.userStore.linkedLightGroups.first(where: { $0.id == groupId }) {
-                dismiss()
-                appState.openLinkedLightAudit(for: grp)
+                appState.activeSheet = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
+                    appState.openLinkedLightAudit(for: grp)
+                }
             }
         case .addMissingOffLights(let btnHref, let slot, let missingHrefs):
             guard let btn = appState.buttonByHref[btnHref],
@@ -260,8 +262,10 @@ struct CopilotSheetView: View {
             }
 
         case .linkKeypads(let kpA, let kpB):
-            dismiss()
-            appState.requestMirrorLink(sourceHref: kpA, targetHref: kpB)
+            appState.activeSheet = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
+                appState.requestMirrorLink(sourceHref: kpA, targetHref: kpB)
+            }
         case .linkLights(let zA, let zB):
             appState.linkLights(sourceHref: zA, partnerHref: zB)
             findings = ApartmentAuditor.run(on: appState)

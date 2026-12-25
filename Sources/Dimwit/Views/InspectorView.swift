@@ -2720,12 +2720,28 @@ private struct SelectedButtonDirectEditor: View {
             return t.level < minTrim
         }
         let missingOffZones: [String] = {
+            if appState.userStore.dismissedAuditIds.contains("incomplete-off::\(button.href)") {
+                return []
+            }
             let label = button.displayLabel.lowercased()
-            let isWholeHomeOff = label.contains("away") || label.contains("all off") || label.contains("goodnight")
-            guard isWholeHomeOff else { return [] }
-            let offCount = draftTargets.filter { !isTargetActive($0) }.count
-            guard offCount >= 10 else { return [] }
+            let isAwayOrAllOff = label.contains("away") || label.contains("all off")
+            let isGoodnight = label.contains("goodnight")
+            guard isAwayOrAllOff || isGoodnight else { return [] }
+            let offTargets = draftTargets.filter { !isTargetActive($0) }
+            guard offTargets.count >= 10 else { return [] }
             let covered = Set(draftTargets.map { appState.primaryZoneHref(for: $0.zoneHref) })
+
+            if isGoodnight && !isAwayOrAllOff {
+                let sensorRoomIds = Set(appState.keypads.filter(\.isOccupancySensor).map { appState.roomId(for: $0) })
+                let lightTouchedRooms = Set(offTargets.compactMap { t -> String? in
+                    guard let z = appState.zoneByHref[t.zoneHref], !appState.isFanOrUnsafeToPulse(z) else { return nil }
+                    return appState.roomId(for: z)
+                }).subtracting(sensorRoomIds)
+                return appState.displayZones
+                    .filter { !appState.isFanOrUnsafeToPulse($0) && lightTouchedRooms.contains(appState.roomId(for: $0)) && !covered.contains($0.href) }
+                    .map(\.href)
+            }
+
             return appState.displayZones
                 .filter { !appState.isFanOrUnsafeToPulse($0) && !covered.contains($0.href) }
                 .map(\.href)
@@ -3155,8 +3171,33 @@ private struct TrimAwareSliderTrack: View {
     let lowEndTrim: Int?
     var controlSize: ControlSize = .regular
 
+    @State private var isDragging = false
+    @State private var localValue: Double = 0
+
     var body: some View {
-        ZStack(alignment: .leading) {
+        Slider(
+            value: Binding(
+                get: { isDragging ? localValue : Double(level) },
+                set: { newVal in
+                    localValue = newVal
+                    let intVal = Int(newVal.rounded())
+                    if intVal != level {
+                        level = intVal
+                    }
+                }
+            ),
+            in: 0...100,
+            step: 1,
+            onEditingChanged: { editing in
+                if editing {
+                    localValue = Double(level)
+                }
+                isDragging = editing
+            }
+        )
+        .tint(Color.amberAccent)
+        .controlSize(controlSize)
+        .background(alignment: .leading) {
             if let trim = lowEndTrim, trim > 0 {
                 GeometryReader { geo in
                     let frac = CGFloat(min(60, trim)) / 100.0
@@ -3167,17 +3208,6 @@ private struct TrimAwareSliderTrack: View {
                 }
                 .allowsHitTesting(false)
             }
-
-            Slider(
-                value: Binding(
-                    get: { Double(level) },
-                    set: { level = Int($0.rounded()) }
-                ),
-                in: 0...100,
-                step: 1
-            )
-            .tint(Color.amberAccent)
-            .controlSize(controlSize)
         }
     }
 }
@@ -4064,6 +4094,11 @@ private struct RoomLightRow: View {
                     .foregroundStyle(isHovered ? Color.primary : Color.secondary.opacity(0.45))
                     .frame(width: 12)
             }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                appState.selection = .zone(primaryHref)
+                appState.selectedButtonHref = nil
+            }
 
             // Bottom Line: Full-width dimmer slider (and ONLY show Place on Map if unplaced!)
             if zone.isDimmed || !isPlaced || isPinningThis {
@@ -4125,12 +4160,7 @@ private struct RoomLightRow: View {
         .padding(.vertical, 8)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(cardBorder, lineWidth: (isPulsing || isPinningThis) ? 1.4 : 1))
-        .contentShape(RoundedRectangle(cornerRadius: 9))
         .onHover { isHovered = $0 }
-        .onTapGesture {
-            appState.selection = .zone(primaryHref)
-            appState.selectedButtonHref = nil
-        }
     }
 }
 

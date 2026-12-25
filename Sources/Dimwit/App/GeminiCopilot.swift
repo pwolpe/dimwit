@@ -231,9 +231,7 @@ enum GeminiCopilotService {
     /// Queries Gemini's live `/v1beta/models` endpoint (cached per session) to automatically choose
     /// the newest available Flash model so Dimwit never breaks when Google retires older model versions.
     static func discoverAvailableFlashModels(apiKey: String) async -> [String] {
-        modelCacheLock.lock()
-        let hit = cachedModelsByKey[apiKey]
-        modelCacheLock.unlock()
+        let hit = modelCacheLock.withLock { cachedModelsByKey[apiKey] }
         if let hit, !hit.isEmpty { return hit }
 
         let fallbacks = [
@@ -296,9 +294,7 @@ enum GeminiCopilotService {
         for fb in fallbacks where !result.contains(fb) {
             result.append(fb)
         }
-        modelCacheLock.lock()
-        cachedModelsByKey[apiKey] = result
-        modelCacheLock.unlock()
+        modelCacheLock.withLock { cachedModelsByKey[apiKey] = result }
         return result
     }
 

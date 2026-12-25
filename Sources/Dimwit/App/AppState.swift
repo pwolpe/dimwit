@@ -103,6 +103,30 @@ struct BlueprintSnapResult: Equatable {
     let badge: String?
 }
 
+enum ActiveSheet: Identifiable {
+    case drift
+    case assistant
+    case mirrorLink(PendingMirrorLink)
+    case buttonLinkPicker(PendingButtonLinkPicker)
+    case buttonLink(PendingButtonLink)
+    case coldStartCalibration(PendingColdStartCalibration)
+    case linkedLightAudit(PendingLinkedLightAudit)
+    case lightbox(LightboxRequest)
+
+    var id: String {
+        switch self {
+        case .drift: return "drift"
+        case .assistant: return "assistant"
+        case .mirrorLink(let p): return "mirror::\(p.id)"
+        case .buttonLinkPicker(let p): return "picker::\(p.id)"
+        case .buttonLink(let p): return "btnlink::\(p.id)"
+        case .coldStartCalibration(let p): return "cold::\(p.id)"
+        case .linkedLightAudit(let p): return "audit::\(p.id)"
+        case .lightbox(let p): return "lightbox::\(p.id)"
+        }
+    }
+}
+
 struct PendingColdStartCalibration: Identifiable {
     let id = UUID()
     let zoneHref: String
@@ -293,17 +317,44 @@ final class AppState {
     var showWallDimmersInSidebar: Bool = true
     var mirrorPickSourceHref: String?      // when non-nil, compatible keypads pulse on Floor Plan!
     var lightLinkPickSourceHref: String?   // when non-nil, compatible lights pulse warm gold on Floor Plan!
-    var pendingMirrorLink: PendingMirrorLink?
-    var pendingButtonLink: PendingButtonLink?
-    var pendingButtonLinkPicker: PendingButtonLinkPicker?
-    var pendingColdStartCalibration: PendingColdStartCalibration?
-    var pendingLinkedLightAudit: PendingLinkedLightAudit?
-    var lightboxRequest: LightboxRequest?
+    var activeSheet: ActiveSheet? = nil
     var locateSession: ActiveLocateSession?
     var photoMapperSession: PhotoMapperSession?
-    var showDriftSheet: Bool = false
-    var showAssistantSheet: Bool = false
     var showPhantomKeypads: Bool = false
+
+    // Single-source-of-truth convenience accessors backed by `activeSheet` (prevents SwiftUI multi-sheet collisions!)
+    var showDriftSheet: Bool {
+        get { if case .drift = activeSheet { return true }; return false }
+        set { activeSheet = newValue ? .drift : (showDriftSheet ? nil : activeSheet) }
+    }
+    var showAssistantSheet: Bool {
+        get { if case .assistant = activeSheet { return true }; return false }
+        set { activeSheet = newValue ? .assistant : (showAssistantSheet ? nil : activeSheet) }
+    }
+    var pendingMirrorLink: PendingMirrorLink? {
+        get { if case .mirrorLink(let v) = activeSheet { return v }; return nil }
+        set { activeSheet = newValue.map { .mirrorLink($0) } ?? (pendingMirrorLink != nil ? nil : activeSheet) }
+    }
+    var pendingButtonLinkPicker: PendingButtonLinkPicker? {
+        get { if case .buttonLinkPicker(let v) = activeSheet { return v }; return nil }
+        set { activeSheet = newValue.map { .buttonLinkPicker($0) } ?? (pendingButtonLinkPicker != nil ? nil : activeSheet) }
+    }
+    var pendingButtonLink: PendingButtonLink? {
+        get { if case .buttonLink(let v) = activeSheet { return v }; return nil }
+        set { activeSheet = newValue.map { .buttonLink($0) } ?? (pendingButtonLink != nil ? nil : activeSheet) }
+    }
+    var pendingColdStartCalibration: PendingColdStartCalibration? {
+        get { if case .coldStartCalibration(let v) = activeSheet { return v }; return nil }
+        set { activeSheet = newValue.map { .coldStartCalibration($0) } ?? (pendingColdStartCalibration != nil ? nil : activeSheet) }
+    }
+    var pendingLinkedLightAudit: PendingLinkedLightAudit? {
+        get { if case .linkedLightAudit(let v) = activeSheet { return v }; return nil }
+        set { activeSheet = newValue.map { .linkedLightAudit($0) } ?? (pendingLinkedLightAudit != nil ? nil : activeSheet) }
+    }
+    var lightboxRequest: LightboxRequest? {
+        get { if case .lightbox(let v) = activeSheet { return v }; return nil }
+        set { activeSheet = newValue.map { .lightbox($0) } ?? (lightboxRequest != nil ? nil : activeSheet) }
+    }
     var searchText: String = ""
     var mediaVersion: Int = 0              // Incremented on image upload/delete to refresh views immediately
 

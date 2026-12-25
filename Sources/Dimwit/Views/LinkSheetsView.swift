@@ -144,8 +144,8 @@ struct LinkButtonPickerSheet: View {
                             ForEach(appState.userStore.behaviors) { beh in
                                 Button {
                                     guard let sourceBtn else { return }
-                                    appState.pendingButtonLinkPicker = nil
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                    appState.activeSheet = nil
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
                                         appState.requestButtonLink(button: sourceBtn, slot: picker.slot, toBehaviorId: beh.id)
                                     }
                                 } label: {
@@ -221,8 +221,8 @@ struct LinkButtonPickerSheet: View {
 
     private func selectPeerButton(_ peer: LutronButton, sourceBtn: LutronButton?) {
         guard let sourceBtn else { return }
-        appState.pendingButtonLinkPicker = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+        appState.activeSheet = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
             appState.requestDirectButtonToButtonLink(button: sourceBtn, slot: picker.slot, peerButton: peer)
         }
     }
