@@ -1,10 +1,10 @@
 import SwiftUI
 
 enum SidebarTab: String, CaseIterable, Identifiable {
-    case classes = "Links"
     case rooms = "Rooms"
     case controls = "Controls"
     case lights = "Lights"
+    case classes = "Links"
 
     var id: String { rawValue }
 }
@@ -20,7 +20,7 @@ enum LightQuickFilter: String, CaseIterable, Identifiable {
 
 struct SidebarView: View {
     @Environment(AppState.self) private var appState
-    @State private var tab: SidebarTab = .controls
+    @State private var tab: SidebarTab = .rooms
     @State private var unplacedControlsOnly = false
     @State private var lightFilter: LightQuickFilter = .all
     @State private var showNewRoomSheet = false
@@ -402,15 +402,29 @@ struct SidebarView: View {
     private func linkedButtonsRow(_ beh: LightingBehavior) -> some View {
         let links = appState.linkedButtons(for: beh.id)
         let driftCount = links.filter { $0.state.isDrifted }.count
-        let summary = links.map { "\(appState.displayName(for: $0.keypad)) · \($0.button.displayLabel)" }.joined(separator: " ⇄ ")
+        let overrideTotal = links.filter { $0.pointer.hasOverrides }.count
+        let summary = links.map { link -> String in
+            let suffix = link.pointer.hasOverrides ? " +\(link.pointer.overrideCount)" : ""
+            return "\(appState.displayName(for: link.keypad)) · \(link.button.displayLabel)\(suffix)"
+        }.joined(separator: " ⇄ ")
         return HStack(spacing: 8) {
             Image(systemName: "infinity")
                 .foregroundStyle(beh.swiftColor)
                 .font(.caption.bold())
             VStack(alignment: .leading, spacing: 2) {
-                Text(beh.name)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(beh.name)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    if overrideTotal > 0 {
+                        Text("\(overrideTotal) custom")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .padding(.horizontal, 4.5)
+                            .padding(.vertical, 1)
+                            .background(Color.purple.opacity(0.18), in: Capsule())
+                            .foregroundStyle(.purple)
+                    }
+                }
                 Text(summary.isEmpty ? "\(beh.targets.count) lights" : summary)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -439,34 +453,43 @@ struct SidebarView: View {
     private var roomsList: some View {
         let rooms = appState.allRooms
         let hiddenAreas = appState.hiddenNativeAreas
-        let planRooms = appState.apartment.rooms.filter { $0.category != "core" }
+        let litCount = rooms.filter { appState.roomLiveAverage(forRoom: $0.id).anyOn }.count
 
         return VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 6) {
                 Text("\(rooms.count) Rooms")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+                if litCount > 0 {
+                    Text("·")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                    Text("\(litCount) lit")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                }
                 Spacer()
                 Button {
                     showNewRoomSheet = true
                 } label: {
-                    Label("New Room", systemImage: "plus")
-                        .font(.caption.weight(.medium))
+                    Image(systemName: "plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(.plain)
+                .help("New Room")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
 
             List {
-                Section("Rooms") {
-                    ForEach(rooms) { room in
-                        SidebarRoomRow(room: room)
-                    }
+                ForEach(rooms) { room in
+                    SidebarRoomRow(room: room)
                 }
                 if !hiddenAreas.isEmpty {
-                    Section("Hidden RA3 Rooms") {
+                    Section("Hidden Rooms") {
                         ForEach(hiddenAreas) { area in
                             HStack {
                                 Text(area.name)
@@ -480,11 +503,6 @@ struct SidebarView: View {
                                 .controlSize(.mini)
                             }
                         }
-                    }
-                }
-                Section("Floor Plan Labels") {
-                    ForEach(planRooms) { room in
-                        SidebarFloorPlanRoomRow(room: room)
                     }
                 }
             }
@@ -1014,16 +1032,35 @@ private struct SidebarRoomRow: View {
     let room: DimwitRoom
 
     @State private var isEditing = false
+    @State private var isHovered = false
     @State private var draftName = ""
 
     var body: some View {
-        let zCount = appState.displayZones.filter { appState.roomId(for: $0) == room.id }.count
-        let kCount = appState.primaryKeypads.filter { appState.roomId(for: $0) == room.id }.count
+        let roomZones = appState.displayZones.filter { appState.roomId(for: $0) == room.id }
+        let lightZones = roomZones.filter { !appState.isFanOrUnsafeToPulse($0) }
+        let litCount = lightZones.filter { (appState.zoneLevels[$0.href] ?? 0) > 0 }.count
+        let live = appState.roomLiveAverage(forRoom: room.id)
+        let isSelected = appState.selection == .area(room.id) || appState.focusedRoomId == room.id
 
         HStack(spacing: 8) {
-            Image(systemName: room.isNativeRA3 ? "square.split.2x2" : "folder.fill")
-                .foregroundStyle(room.isNativeRA3 ? Color.secondary : Color.purple)
-                .frame(width: 16)
+            Button {
+                appState.setRoomLiveLevel(roomId: room.id, level: live.anyOn ? 0 : 100, immediate: true)
+            } label: {
+                ZStack {
+                    if live.anyOn {
+                        Circle()
+                            .fill(Color.orange.opacity(0.22 + 0.25 * Double(live.avgPercent) / 100.0))
+                            .frame(width: 22, height: 22)
+                    }
+                    Circle()
+                        .fill(live.anyOn ? Color.orange : Color.secondary.opacity(0.28))
+                        .frame(width: 9, height: 9)
+                }
+                .frame(width: 22, height: 22)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(live.anyOn ? "Turn off \(room.name)" : "Turn on \(room.name)")
 
             if isEditing {
                 TextField("Room Name", text: $draftName)
@@ -1041,44 +1078,44 @@ private struct SidebarRoomRow: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
-                        Text(room.name)
-                            .font(.callout.weight(.medium))
-                            .lineLimit(1)
-                        if !room.isNativeRA3 {
-                            Text("Custom")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(Color.purple.opacity(0.22), in: Capsule())
-                                .foregroundStyle(.purple)
-                        }
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(room.name)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(1)
+                    if live.anyOn {
+                        Text("\(litCount) on · \(live.avgPercent)%")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.orange.opacity(0.9))
+                            .monospacedDigit()
+                    } else {
+                        let count = roomZones.count
+                        Text(count == 0 ? "No lights" : "All off · \(count) \(count == 1 ? "light" : "lights")")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
-                    Text("\(zCount) lights · \(kCount) keypads")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button {
-                    draftName = room.name
-                    isEditing = true
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if isHovered {
+                    Button {
+                        draftName = room.name
+                        isEditing = true
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(room.isNativeRA3 ? "Rename Room on RA3" : "Rename Room")
                 }
-                .buttonStyle(.plain)
-                .help(room.isNativeRA3 ? "Rename Room on RA3" : "Rename Custom Room")
             }
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
-        .listRowBackground(appState.selection == .area(room.id) ? Color.accentColor.opacity(0.22) : Color.clear)
+        .onHover { isHovered = $0 }
+        .listRowBackground(isSelected ? Color.accentColor.opacity(0.22) : Color.clear)
         .onTapGesture {
             if !isEditing {
-                appState.selection = .area(room.id)
-                appState.selectedButtonHref = nil
+                appState.focusRoom(room.id)
             }
         }
     }
@@ -1088,63 +1125,6 @@ private struct SidebarRoomRow: View {
         isEditing = false
         guard !name.isEmpty, name != room.name else { return }
         Task { await appState.renameRoom(id: room.id, to: name) }
-    }
-}
-
-private struct SidebarFloorPlanRoomRow: View {
-    @Environment(AppState.self) private var appState
-    let room: RoomZone
-
-    @State private var isEditing = false
-    @State private var draftName = ""
-
-    var body: some View {
-        let current = appState.displayName(forFloorPlanRoom: room)
-
-        HStack(spacing: 8) {
-            Image(systemName: "map")
-                .foregroundStyle(.secondary)
-                .frame(width: 16)
-
-            if isEditing {
-                TextField("Label", text: $draftName)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-                    .onSubmit { commit() }
-                Button("Save") { commit() }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
-            } else {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(current)
-                        .font(.callout)
-                        .lineLimit(1)
-                    if current != room.name {
-                        Text(room.name)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer()
-                Button {
-                    draftName = current
-                    isEditing = true
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Rename label on floor plan")
-            }
-        }
-        .padding(.vertical, 2)
-    }
-
-    private func commit() {
-        appState.setFloorPlanRoomName(room.id, to: draftName)
-        isEditing = false
     }
 }
 

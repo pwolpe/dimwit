@@ -42,18 +42,20 @@ enum CheatSheetExporter {
             for m in members { consumedHrefs.insert(m.href) }
 
             let locs = members.map { "\(appState.roomName(for: $0)) (\(appState.displayName(for: $0)))" }
-                .joined(separator: " &amp; ")
+                .joined(separator: " & ")
             let rows = lead.programmedButtons.map { btn -> (Int, String, String, String?) in
                 let assigns = btn.primaryPresetHref.flatMap { appState.assignmentsByPreset[$0] } ?? []
                 let desc = appState.sceneSummary(for: assigns)
-                let syncTag = appState.pointer(for: btn.href, slot: .primary)
-                    .flatMap { appState.behaviorById[$0.behaviorId] }
-                    .map { "&infin; \(escapeHTML($0.name))" }
+                let syncTag = appState.pointer(for: btn.href, slot: .primary).flatMap { ptr -> String? in
+                    guard let beh = appState.behaviorById[ptr.behaviorId] else { return nil }
+                    let suffix = ptr.hasOverrides ? " +\(ptr.overrideCount)" : ""
+                    return "∞ \(beh.name)\(suffix)"
+                }
                 return (btn.buttonNumber, btn.displayLabel, desc, syncTag)
             }
             cards.append(CardEntry(
                 title: mg.name,
-                badge: "&infin; Linked Twins (\(members.count) Keypads)",
+                badge: "∞ Linked Twins (\(members.count) Keypads)",
                 isLinked: true,
                 location: locs,
                 buttons: rows,
@@ -75,16 +77,18 @@ enum CheatSheetExporter {
             let rows = kp.programmedButtons.map { btn -> (Int, String, String, String?) in
                 let assigns = btn.primaryPresetHref.flatMap { appState.assignmentsByPreset[$0] } ?? []
                 let desc = appState.sceneSummary(for: assigns)
-                let syncTag = appState.pointer(for: btn.href, slot: .primary)
-                    .flatMap { appState.behaviorById[$0.behaviorId] }
-                    .map { "&infin; \(escapeHTML($0.name))" }
+                let syncTag = appState.pointer(for: btn.href, slot: .primary).flatMap { ptr -> String? in
+                    guard let beh = appState.behaviorById[ptr.behaviorId] else { return nil }
+                    let suffix = ptr.hasOverrides ? " +\(ptr.overrideCount)" : ""
+                    return "∞ \(beh.name)\(suffix)"
+                }
                 return (btn.buttonNumber, btn.displayLabel, desc, syncTag)
             }
             let room = appState.roomName(for: kp)
             let note = appState.media(for: kp.href).locationNote
-            let loc = note.isEmpty ? room : "\(room) &mdash; \(note)"
+            let loc = note.isEmpty ? room : "\(room) — \(note)"
             cards.append(CardEntry(
-                title: "\(room) &middot; \(appState.displayName(for: kp))",
+                title: "\(room) · \(appState.displayName(for: kp))",
                 badge: kp.hardwareShortLabel,
                 isLinked: false,
                 location: loc,
@@ -100,7 +104,7 @@ enum CheatSheetExporter {
             let items = sensors.map { s -> String in
                 let occ = s.occupiedPresetHref.flatMap { appState.assignmentsByPreset[$0] } ?? []
                 let summary = appState.sceneSummary(for: occ)
-                return "<li><b>\(escapeHTML(appState.roomName(for: s)))</b>: Automatic motion sensor &mdash; \(escapeHTML(summary))</li>"
+                return "<li><b>\(escapeHTML(appState.roomName(for: s)))</b>: Automatic motion sensor — \(escapeHTML(summary))</li>"
             }.joined(separator: "\n")
             sensorHTML = """
             <div class="card wide">
@@ -117,7 +121,7 @@ enum CheatSheetExporter {
 
         let cardsHTML = cards.map { card -> String in
             let rowsHTML = card.buttons.map { row -> String in
-                let tag = row.syncTag.map { "<span class=\"sync-tag\">\($0)</span>" } ?? ""
+                let tag = row.syncTag.map { "<span class=\"sync-tag\">\(escapeHTML($0))</span>" } ?? ""
                 return """
                 <tr>
                   <td class="btn-num">\(row.num)</td>
@@ -131,9 +135,9 @@ enum CheatSheetExporter {
             <div class="card\(card.isWide ? " wide" : "")">
               <div class="card-head">
                 <div class="card-title">\(escapeHTML(card.title))</div>
-                <span class="badge \(card.isLinked ? "badge-link" : "badge-local")">\(card.badge)</span>
+                <span class="badge \(card.isLinked ? "badge-link" : "badge-local")">\(escapeHTML(card.badge))</span>
               </div>
-              <div class="location">\(card.location)</div>
+              <div class="location">\(escapeHTML(card.location))</div>
               <table class="buttons">\(rowsHTML)</table>
             </div>
             """

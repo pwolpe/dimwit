@@ -3856,8 +3856,16 @@ final class AppState {
     }
 
     func displayName(forFloorPlanRoom room: RoomZone) -> String {
-        if let custom = userStore.customFloorPlanRoomNames[room.id], !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let custom = userStore.customFloorPlanRoomNames[room.id],
+           !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return custom
+        }
+        let linked = linkedRooms(forFloorPlanRoom: room.id)
+        if linked.count == 1 {
+            return linked[0].name.uppercased()
+        }
+        if linked.count > 1 {
+            return linked.map(\.name).joined(separator: " / ").uppercased()
         }
         return room.shortName ?? room.name.uppercased()
     }
@@ -4316,12 +4324,20 @@ final class AppState {
     func renameRoom(id: String, to newName: String) async {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        // Keep uniquely linked floor plan polygon labels in sync automatically
+        var clearedOverride = false
+        for (fpId, rIds) in userStore.floorPlanRoomLinks where rIds == [id] {
+            if userStore.customFloorPlanRoomNames.removeValue(forKey: fpId) != nil {
+                clearedOverride = true
+            }
+        }
         if let idx = userStore.customRooms.firstIndex(where: { $0.id == id }) {
             userStore.customRooms[idx].name = trimmed
             saveUserStore()
             statusBanner = "Renamed room to '\(trimmed)'"
             clearStatusBannerSoon()
         } else {
+            if clearedOverride { saveUserStore() }
             await renameArea(id, to: trimmed)
         }
     }
@@ -4789,6 +4805,38 @@ final class AppState {
 
     func deterministicRoomSummary(for assignments: [PresetAssignment]) -> String {
         guard !assignments.isEmpty else { return "Empty scene" }
+
+        // Crisp device-specific phrasing for 1-load and 2-load controls (e.g., Sound Machine, Foyer, Hall)
+        if assignments.count == 1, let a = assignments.first, let z = zoneByHref[a.zoneHref] {
+            if a.kind == .switched {
+                return (a.switchedOn ?? false) ? "Turns on \(z.name)." : "Turns off \(z.name)."
+            } else {
+                let lvl = a.level ?? 0
+                if lvl == 0 { return "Turns off \(z.name)." }
+                if lvl == 100 { return "Turns on \(z.name) (100%)." }
+                return "Sets \(z.name) to \(lvl)%."
+            }
+        }
+        if assignments.count == 2,
+           let z1 = zoneByHref[assignments[0].zoneHref],
+           let z2 = zoneByHref[assignments[1].zoneHref] {
+            let pair = [(assignments[0], z1), (assignments[1], z2)].sorted { $0.1.name < $1.1.name }
+            let isOn: (PresetAssignment) -> Bool = { a in
+                a.kind == .dimmed ? (a.level ?? 0) > 0 : (a.switchedOn ?? false)
+            }
+            if !isOn(pair[0].0) && !isOn(pair[1].0) {
+                return "Turns off \(pair[0].1.name) & \(pair[1].1.name)."
+            }
+            let fmt: (PresetAssignment, LutronZone) -> String = { a, z in
+                if a.kind == .switched {
+                    return "\(z.name) \((a.switchedOn ?? false) ? "On" : "Off")"
+                }
+                let lvl = a.level ?? 0
+                return lvl == 0 ? "\(z.name) Off" : "\(z.name) \(lvl)%"
+            }
+            return "\(fmt(pair[0].0, pair[0].1)), \(fmt(pair[1].0, pair[1].1))."
+        }
+
         var byRoom: [String: [PresetAssignment]] = [:]
         for a in assignments {
             guard let z = zoneByHref[a.zoneHref] else { continue }
