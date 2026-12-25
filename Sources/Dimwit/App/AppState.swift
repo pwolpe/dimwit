@@ -1252,6 +1252,7 @@ final class AppState {
                         userStore.pointers[idx].excludedZoneHrefs = excluded
                     }
                 }
+                let promotedCount = promoteUnanimousOverrides(for: beh.id)
                 rebuildIndices()
                 saveUserStore()
                 for mBtn in siblings {
@@ -1259,9 +1260,13 @@ final class AppState {
                     let pKey = "\(mBtn.href)::\(slot.rawValue)"
                     await pushTargetsToHardwarePreset(presetHref: pHref, targets: expanded, markPointerKey: pKey)
                 }
-                statusBanner = overrides.isEmpty && excluded.isEmpty
-                    ? "Synced with '\(beh.name)' (no local overrides)"
-                    : "Saved +\(overrides.count + excluded.count) local override\(overrides.count + excluded.count == 1 ? "" : "s") on \(button.displayLabel)"
+                if promotedCount > 0 {
+                    statusBanner = "Promoted \(promotedCount) unanimous override\(promotedCount == 1 ? "" : "s") into '\(beh.name)'"
+                } else {
+                    statusBanner = overrides.isEmpty && excluded.isEmpty
+                        ? "Synced with '\(beh.name)' (no local overrides)"
+                        : "Saved +\(overrides.count + excluded.count) local override\(overrides.count + excluded.count == 1 ? "" : "s") on \(button.displayLabel)"
+                }
                 clearStatusBannerSoon()
             } else {
                 beh.targets = expanded
@@ -1314,6 +1319,60 @@ final class AppState {
             parts.append("−\(ptr.excludedZoneHrefs.count - 2) more")
         }
         return parts.joined(separator: ", ")
+    }
+
+    /// Quietly promotes any override or exclusion shared identically by 100% of buttons in a Linked Group
+    /// directly into the shared base behavior so the base never goes stale (zero extra UI, zero drift!).
+    @discardableResult
+    private func promoteUnanimousOverrides(for behaviorId: UUID) -> Int {
+        guard let behIdx = userStore.behaviors.firstIndex(where: { $0.id == behaviorId }) else { return 0 }
+        let ptrIndices = userStore.pointers.indices.filter { userStore.pointers[$0].behaviorId == behaviorId }
+        guard ptrIndices.count >= 2 else { return 0 }
+
+        var promotedCount = 0
+        var baseMap = Dictionary(uniqueKeysWithValues: userStore.behaviors[behIdx].targets.map { ($0.zoneHref, $0) })
+
+        // 1. Unanimous target overrides (exact same zoneHref, kind & level/switchedOn on ALL linked buttons)
+        let firstOverrides = userStore.pointers[ptrIndices[0]].overrides
+        var unanimousTargets: [BehaviorTarget] = []
+        for candidate in firstOverrides {
+            let allMatch = ptrIndices.dropFirst().allSatisfy { idx in
+                userStore.pointers[idx].overrides.contains { other in
+                    other.zoneHref == candidate.zoneHref
+                        && other.kind == candidate.kind
+                        && (candidate.kind == .dimmed ? other.level == candidate.level : other.switchedOn == candidate.switchedOn)
+                }
+            }
+            if allMatch {
+                unanimousTargets.append(candidate)
+            }
+        }
+        for target in unanimousTargets {
+            baseMap[target.zoneHref] = target
+            for idx in ptrIndices {
+                userStore.pointers[idx].overrides.removeAll { $0.zoneHref == target.zoneHref }
+            }
+            promotedCount += 1
+        }
+
+        // 2. Unanimous exclusions (exact same excluded zoneHref on ALL linked buttons)
+        let firstExclusions = userStore.pointers[ptrIndices[0]].excludedZoneHrefs
+        let unanimousExclusions = firstExclusions.filter { zh in
+            ptrIndices.dropFirst().allSatisfy { userStore.pointers[$0].excludedZoneHrefs.contains(zh) }
+        }
+        for zh in unanimousExclusions {
+            baseMap.removeValue(forKey: zh)
+            for idx in ptrIndices {
+                userStore.pointers[idx].excludedZoneHrefs.removeAll { $0 == zh }
+            }
+            promotedCount += 1
+        }
+
+        if promotedCount > 0 {
+            userStore.behaviors[behIdx].targets = baseMap.values.sorted { $0.zoneHref < $1.zoneHref }
+            userStore.behaviors[behIdx].updatedAt = Date()
+        }
+        return promotedCount
     }
 
     /// Initiate safe side-by-side diff before linking two buttons directly together (no "Shared Scene" middleman!).
