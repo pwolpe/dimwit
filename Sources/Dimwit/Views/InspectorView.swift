@@ -421,6 +421,7 @@ private struct ZoneInspectorView: View {
     @Environment(AppState.self) private var appState
     let zone: LutronZone
     @State private var showWholeHomeControllers = false
+    @State private var showColdStartCalibrator = false
 
     var body: some View {
         let _ = appState.mediaVersion
@@ -694,13 +695,16 @@ private struct ZoneInspectorView: View {
 
                                 Spacer()
 
-                                if level > 0 && level <= 60 && level != minTrim {
-                                    Button("Use \(level)%") {
-                                        appState.setLowEndTrim(level, for: primaryHref)
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.mini)
+                                Button {
+                                    showColdStartCalibrator = true
+                                } label: {
+                                    Label("Find Min…", systemImage: "sparkles")
+                                        .font(.caption2.weight(.semibold))
                                 }
+                                .buttonStyle(.bordered)
+                                .tint(.orange)
+                                .controlSize(.mini)
+                                .help("Run a cold-start binary search (Off → Test %) to find the exact flicker-free turn-on threshold")
 
                                 Button("Clear") {
                                     appState.setLowEndTrim(nil, for: primaryHref)
@@ -714,20 +718,29 @@ private struct ZoneInspectorView: View {
                                     .foregroundStyle(.tertiary)
                                 Spacer()
                                 if level > 0 && level <= 60 {
-                                    Button("Set \(level)% as Min") {
+                                    Button("Use \(level)%") {
                                         appState.setLowEndTrim(level, for: primaryHref)
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(.orange)
-                                    .controlSize(.mini)
-                                } else {
-                                    Button("Set Min…") {
-                                        appState.setLowEndTrim(10, for: primaryHref)
                                     }
                                     .buttonStyle(.bordered)
                                     .controlSize(.mini)
                                 }
+                                Button {
+                                    showColdStartCalibrator = true
+                                } label: {
+                                    Label("Find Min…", systemImage: "sparkles")
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.orange)
+                                .controlSize(.mini)
+                                .help("Run a cold-start binary search (Off → Test %) to find the exact flicker-free turn-on threshold")
                             }
+                        }
+                        .sheet(isPresented: $showColdStartCalibrator) {
+                            ColdStartCalibrationSheet(
+                                zoneHref: primaryHref,
+                                zoneTitle: titleForMedia
+                            )
                         }
                     }
                 }
@@ -4492,5 +4505,316 @@ private struct LadderScaleSheet: View {
             }
             return LadderRow(button: btn, enabled: true, percent: suggested)
         }
+    }
+}
+
+// MARK: - Cold-Start Minimum Finder (Binary Search LED Driver Calibration!)
+
+private struct ColdStartCalibrationSheet: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
+
+    let zoneHref: String
+    let zoneTitle: String
+
+    enum Phase: Equatable {
+        case discharging(target: Int)
+        case awaitingAnswer(target: Int)
+        case done(minimum: Int)
+    }
+
+    @State private var originalLevel: Int = 0
+    @State private var lowFailed: Int = 0       // Highest % confirmed NOT to cold-start cleanly
+    @State private var highPassed: Int? = nil   // Lowest % confirmed to cold-start cleanly
+    @State private var searchCeiling: Int = 40
+    @State private var phase: Phase = .discharging(target: 16)
+    @State private var history: [(level: Int, passed: Bool)] = []
+    @State private var testTask: Task<Void, Never>? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // Header
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "dial.low.fill")
+                    .font(.title2)
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Find Cold-Start Minimum")
+                        .font(.headline)
+                    Text("\(zoneTitle) · Tests true Off → On ignition via binary search")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Cancel") {
+                    restoreAndDismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+            }
+
+            // Visual 0%..Ceiling calibration bar
+            VStack(alignment: .leading, spacing: 6) {
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    let maxVal = CGFloat(max(searchCeiling, (highPassed ?? searchCeiling)))
+                    let failW = w * (CGFloat(lowFailed) / maxVal)
+                    let passX = highPassed.map { w * (CGFloat($0) / maxVal) } ?? w
+
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(Color.white.opacity(0.08))
+
+                        if lowFailed > 0 {
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(Color.red.opacity(0.35))
+                                .frame(width: max(4, failW))
+                        }
+
+                        if highPassed != nil {
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(Color.green.opacity(0.30))
+                                .frame(width: max(4, w - passX))
+                                .offset(x: passX)
+                        }
+
+                        if let activeTarget = currentTarget {
+                            let cx = w * (CGFloat(activeTarget) / maxVal)
+                            Circle()
+                                .fill(Color.amberAccent)
+                                .frame(width: 12, height: 12)
+                                .shadow(color: .amberAccent.opacity(0.9), radius: 4)
+                                .offset(x: max(0, min(w - 12, cx - 6)))
+                        }
+                    }
+                }
+                .frame(height: 12)
+
+                HStack {
+                    Text("0%")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                    if lowFailed > 0 {
+                        Text("Failed ≤ \(lowFailed)%")
+                            .font(.caption2.weight(.medium).monospacedDigit())
+                            .foregroundStyle(.red.opacity(0.85))
+                    }
+                    Spacer()
+                    if let hi = highPassed {
+                        Text("Clean ≥ \(hi)%")
+                            .font(.caption2.weight(.medium).monospacedDigit())
+                            .foregroundStyle(.green)
+                    }
+                    Text("\(max(searchCeiling, highPassed ?? searchCeiling))%")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(12)
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1))
+
+            // Main Stage Card
+            switch phase {
+            case .discharging(let target):
+                VStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text("Turning off to discharge LED driver…")
+                        .font(.callout.weight(.semibold))
+                    Text("Next cold-start test: \(target)%")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.amberAccent)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+                .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+
+            case .awaitingAnswer(let target):
+                VStack(spacing: 14) {
+                    VStack(spacing: 3) {
+                        Text("TESTING COLD START AT")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .tracking(0.9)
+                            .foregroundStyle(.secondary)
+                        Text("\(target)%")
+                            .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.amberAccent)
+                        Text("Did the light kick on cleanly with zero flicker?")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button {
+                            recordResult(level: target, passed: false)
+                        } label: {
+                            Label("No / Flickers (N)", systemImage: "xmark.circle.fill")
+                                .font(.callout.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                        .keyboardShortcut("n", modifiers: [])
+
+                        Button {
+                            recordResult(level: target, passed: true)
+                        } label: {
+                            Label("Yes, Lit Cleanly (Y)", systemImage: "checkmark.circle.fill")
+                                .font(.callout.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.green)
+                        .keyboardShortcut("y", modifiers: [])
+                    }
+
+                    Button {
+                        runColdTest(target)
+                    } label: {
+                        Label("Re-test \(target)% from Off (R)", systemImage: "arrow.clockwise")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .keyboardShortcut("r", modifiers: [])
+                }
+                .frame(maxWidth: .infinity)
+                .padding(18)
+                .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.amberAccent.opacity(0.28), lineWidth: 1))
+
+            case .done(let minimum):
+                let safeCushion = min(60, minimum + 1)
+                VStack(spacing: 12) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 32))
+                        .foregroundStyle(.green)
+                    Text("Cold-Start Minimum Found: \(minimum)%")
+                        .font(.title3.bold().monospacedDigit())
+                    Text(lowFailed > 0
+                         ? "Failed at \(lowFailed)%, kicked on cleanly at \(minimum)%. Saving with a +1% safety cushion (\(safeCushion)%) protects against driver warm-up variance."
+                         : "Kicked on cleanly all the way down to \(minimum)%!")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+
+                    HStack(spacing: 10) {
+                        Button("Save Exact \(minimum)%") {
+                            saveAndDismiss(trim: minimum)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+
+                        Button("Save \(safeCushion)% (+1% Safe Margin)") {
+                            saveAndDismiss(trim: safeCushion)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                        .controlSize(.regular)
+                        .keyboardShortcut(.defaultAction)
+                    }
+                    .padding(.top, 4)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(18)
+                .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.green.opacity(0.30), lineWidth: 1))
+            }
+
+            // Compact step history chips
+            if !history.isEmpty {
+                HStack(spacing: 5) {
+                    Text("Tested:")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                    ForEach(Array(history.enumerated()), id: \.offset) { _, step in
+                        Text("\(step.level)% \(step.passed ? "✓" : "✕")")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background((step.passed ? Color.green : Color.red).opacity(0.16), in: Capsule())
+                            .foregroundStyle(step.passed ? .green : .red)
+                    }
+                    Spacer()
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .onAppear {
+            originalLevel = appState.zoneLevels[zoneHref] ?? 0
+            runColdTest(16)
+        }
+        .onDisappear {
+            testTask?.cancel()
+        }
+    }
+
+    private var currentTarget: Int? {
+        switch phase {
+        case .discharging(let t), .awaitingAnswer(let t): return t
+        case .done(let m): return m
+        }
+    }
+
+    private func runColdTest(_ target: Int) {
+        testTask?.cancel()
+        phase = .discharging(target: target)
+        appState.setLiveZoneLevel(zoneHref, level: 0, immediate: true)
+        testTask = Task {
+            try? await Task.sleep(for: .milliseconds(1400))
+            guard !Task.isCancelled else { return }
+            appState.setLiveZoneLevel(zoneHref, level: target, immediate: true)
+            phase = .awaitingAnswer(target: target)
+        }
+    }
+
+    private func recordResult(level: Int, passed: Bool) {
+        history.append((level, passed))
+        if passed {
+            highPassed = min(highPassed ?? level, level)
+        } else {
+            lowFailed = max(lowFailed, level)
+        }
+
+        // If we haven't found ANY passing level yet, step up until one lights cleanly (up to 60%)
+        guard let hi = highPassed else {
+            let nextUp = min(60, level * 2)
+            if nextUp == level {
+                phase = .done(minimum: 60)
+                return
+            }
+            searchCeiling = max(searchCeiling, nextUp)
+            runColdTest(nextUp)
+            return
+        }
+
+        // Converged! (lowFailed + 1 == hi, or 1% passed!)
+        if hi <= lowFailed + 1 {
+            phase = .done(minimum: hi)
+            return
+        }
+
+        let mid = (lowFailed + hi) / 2
+        if mid <= lowFailed || mid >= hi {
+            phase = .done(minimum: hi)
+            return
+        }
+        runColdTest(mid)
+    }
+
+    private func saveAndDismiss(trim: Int) {
+        testTask?.cancel()
+        appState.setLowEndTrim(trim, for: zoneHref)
+        appState.setLiveZoneLevel(zoneHref, level: originalLevel, immediate: true)
+        dismiss()
+    }
+
+    private func restoreAndDismiss() {
+        testTask?.cancel()
+        appState.setLiveZoneLevel(zoneHref, level: originalLevel, immediate: true)
+        dismiss()
     }
 }
