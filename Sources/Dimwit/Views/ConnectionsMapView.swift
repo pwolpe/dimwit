@@ -196,7 +196,7 @@ struct ConnectionsMapView: View {
     private func assignments(for target: ActiveTarget) -> [PresetAssignment] {
         switch target {
         case .behavior(let beh):
-            return beh.targets.map { t in
+            return appState.compiledTargets(for: beh).map { t in
                 PresetAssignment(
                     href: "",
                     presetHref: "",
@@ -286,7 +286,8 @@ struct ConnectionsMapView: View {
     private func linkedBehaviorRow(_ beh: LightingBehavior) -> some View {
         let links = appState.linkedButtons(for: beh.id)
         let isSelected = appState.selection == .behavior(beh.id)
-        let roomCnt = Set(beh.targets.compactMap { appState.zoneByHref[$0.zoneHref] }.map { appState.roomId(for: $0) }).count
+        let compiled = appState.compiledTargets(for: beh)
+        let roomCnt = Set(compiled.compactMap { appState.zoneByHref[$0.zoneHref] }.map { appState.roomId(for: $0) }).count
 
         return Button {
             appState.selection = .behavior(beh.id)

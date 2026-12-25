@@ -272,6 +272,30 @@ struct ControllingButtonRef: Identifiable, Hashable {
     var id: String { "\(button.href)::\(slot.rawValue)::\(assignment.href)" }
 }
 
+/// A distinct room lighting combination auto-discovered across existing keypad buttons.
+struct DiscoveredRoomPreset: Identifiable, Hashable {
+    let id: String                  // Canonical normalized signature
+    let roomId: String
+    let suggestedName: String
+    let targets: [BehaviorTarget]
+    let sourceButtonKeys: [String]  // "\(buttonHref)::\(slot.rawValue)" (includes mirrored twins)
+    let sourceBehaviorIds: [UUID]
+    let sourceLabels: [String]      // Human labels, e.g. "Living · Lounge", "Entry · Foyer"
+    let callerCount: Int            // Deduplicated logical caller count
+}
+
+/// A Scene or physical Button referencing a RoomPreset ("Used by" provenance).
+struct RoomPresetUsage: Identifiable, Hashable {
+    enum Kind: Hashable {
+        case scene(UUID)
+        case button(keypadHref: String, buttonHref: String, slot: PresetSlot)
+    }
+    let id: String
+    let title: String
+    let subtitle: String
+    let kind: Kind
+}
+
 @MainActor
 @Observable
 final class AppState {
@@ -357,6 +381,8 @@ final class AppState {
     }
     var searchText: String = ""
     var mediaVersion: Int = 0              // Incremented on image upload/delete to refresh views immediately
+    var hoveredPresetPreviewTargets: [BehaviorTarget]? = nil // Live floor-plan hover preview for Room Presets & Scenes
+    var focusedRoomPresetId: UUID? = nil   // Auto-expands a specific RoomPreset when jumping from a Button/Scene
 
     // MARK: - Media Store
     let mediaStore: MediaStore
@@ -371,6 +397,7 @@ final class AppState {
     private(set) var keypadByHref: [String: LutronKeypadDevice] = [:]
     private(set) var buttonByHref: [String: LutronButton] = [:]
     private(set) var behaviorById: [UUID: LightingBehavior] = [:]
+    private(set) var roomPresetById: [UUID: RoomPreset] = [:]
     private(set) var pointerByKey: [String: ButtonPointer] = [:] // "\(buttonHref)::\(slot)"
     private(set) var controllersByZone: [String: [ControllingButtonRef]] = [:]
     private(set) var syncStateByKey: [String: ButtonSyncState] = [:]
@@ -921,8 +948,15 @@ final class AppState {
         return room(byId: rid)?.name ?? keypad.areaName
     }
 
-    /// Map of zoneHref -> target label (e.g. "36%" or "On") currently highlighted by active selection.
+    /// Map of zoneHref -> target label (e.g. "36%" or "On") currently highlighted by active selection or hover preview.
     var highlightedZones: [String: String] {
+        if let preview = hoveredPresetPreviewTargets, !preview.isEmpty {
+            var map: [String: String] = [:]
+            for t in expandLinkedLightTargets(preview) {
+                map[t.zoneHref] = t.kind == .dimmed ? "\(t.level)%" : (t.switchedOn ? "On" : "Off")
+            }
+            return map
+        }
         switch selection {
         case .none, .area:
             return [:]
@@ -958,7 +992,7 @@ final class AppState {
         case .behavior(let behId):
             guard let beh = behaviorById[behId] else { return [:] }
             var map: [String: String] = [:]
-            for t in beh.targets {
+            for t in compiledTargets(for: beh) {
                 map[t.zoneHref] = t.kind == .dimmed ? "\(t.level)%" : (t.switchedOn ? "On" : "Off")
             }
             return map
@@ -1432,7 +1466,8 @@ final class AppState {
 
         if let ptr = pointer(for: button.href, slot: slot), var beh = behaviorById[ptr.behaviorId] {
             if asLocalOverride {
-                let (overrides, excluded) = ButtonPointer.computeOverrides(desired: expanded, base: beh)
+                let compiledBase = compiledTargets(for: beh)
+                let (overrides, excluded) = ButtonPointer.computeOverrides(desired: expanded, compiledBase: compiledBase)
                 let siblings = mirroredButtons(for: button)
                 let siblingHrefs = Set(siblings.map(\.href))
                 for idx in userStore.pointers.indices {
@@ -1459,10 +1494,50 @@ final class AppState {
                 }
                 clearStatusBannerSoon()
             } else {
-                beh.targets = expanded
+                // Keep any roomPresetRefs whose preset targets still match the edited values; detach any room modified directly
+                var keptRefs: [RoomPresetBinding] = []
+                var boundZoneHrefs: Set<String> = []
+                let desiredMap = Dictionary(uniqueKeysWithValues: expanded.map { ($0.zoneHref, $0) })
+                for ref in beh.roomPresetRefs {
+                    if let rp = roomPresetById[ref.presetId] {
+                        let rpExpanded = expandLinkedLightTargets(rp.targets)
+                        let stillMatches = rpExpanded.allSatisfy { rt in
+                            guard let dt = desiredMap[rt.zoneHref] else { return false }
+                            return dt.kind == rt.kind && (dt.kind == .dimmed ? dt.level == rt.level : dt.switchedOn == rt.switchedOn)
+                        }
+                        if stillMatches {
+                            keptRefs.append(ref)
+                            for rt in rpExpanded { boundZoneHrefs.insert(rt.zoneHref) }
+                        }
+                    }
+                }
+                beh.roomPresetRefs = keptRefs
+                beh.targets = expanded.filter { !boundZoneHrefs.contains($0.zoneHref) }
                 await saveBehaviorAndPushAll(beh)
             }
         } else {
+            // Standalone button: keep any roomPresetBindings that still match, detach any room edited directly
+            let key = "\(button.href)::\(slot.rawValue)"
+            if let existingBindings = userStore.buttonRoomBindings[key], !existingBindings.isEmpty {
+                let desiredMap = Dictionary(uniqueKeysWithValues: expanded.map { ($0.zoneHref, $0) })
+                let kept = existingBindings.filter { ref in
+                    guard let rp = roomPresetById[ref.presetId] else { return false }
+                    return expandLinkedLightTargets(rp.targets).allSatisfy { rt in
+                        guard let dt = desiredMap[rt.zoneHref] else { return false }
+                        return dt.kind == rt.kind && (dt.kind == .dimmed ? dt.level == rt.level : dt.switchedOn == rt.switchedOn)
+                    }
+                }
+                for mBtn in mirroredButtons(for: button) {
+                    let mKey = "\(mBtn.href)::\(slot.rawValue)"
+                    if kept.isEmpty {
+                        userStore.buttonRoomBindings.removeValue(forKey: mKey)
+                    } else {
+                        userStore.buttonRoomBindings[mKey] = kept
+                    }
+                }
+                rebuildIndices()
+                saveUserStore()
+            }
             await saveStandalonePreset(button: button, slot: slot, targets: expanded)
         }
     }
@@ -1482,9 +1557,10 @@ final class AppState {
         }
         rebuildIndices()
         saveUserStore()
+        let compiled = compiledTargets(for: beh)
         for mBtn in siblings {
             guard let pHref = presetHref(for: mBtn, slot: slot) else { continue }
-            await pushTargetsToHardwarePreset(presetHref: pHref, targets: beh.targets, markPointerKey: "\(mBtn.href)::\(slot.rawValue)")
+            await pushTargetsToHardwarePreset(presetHref: pHref, targets: compiled, markPointerKey: "\(mBtn.href)::\(slot.rawValue)")
         }
         statusBanner = "Reset '\(button.displayLabel)' to pure '\(beh.name)'"
         clearStatusBannerSoon()
@@ -1883,6 +1959,7 @@ final class AppState {
         buttonByHref = btns
 
         behaviorById = Dictionary(uniqueKeysWithValues: userStore.behaviors.map { ($0.id, $0) })
+        roomPresetById = Dictionary(uniqueKeysWithValues: userStore.roomPresets.map { ($0.id, $0) })
         pointerByKey = Dictionary(uniqueKeysWithValues: userStore.pointers.map { ($0.id, $0) })
 
         // Reverse index: zoneHref -> every button controlling it
@@ -1912,7 +1989,7 @@ final class AppState {
         }
         controllersByZone = ctrl
 
-        // Drift detection: compare each linked button's live preset assignments against its resolved (base + local overrides) targets!
+        // Drift detection: compare each linked button's live preset assignments against its compiled (base + room presets + local overrides) targets!
         var syncMap: [String: ButtonSyncState] = [:]
         for ptr in userStore.pointers {
             guard let btn = buttonByHref[ptr.buttonHref],
@@ -1921,7 +1998,7 @@ final class AppState {
                 continue
             }
             let actuals = assignmentsByPreset[pHref] ?? []
-            let expected = ptr.resolvedTargets(from: beh)
+            let expected = ptr.resolvedTargets(fromCompiledBase: compiledTargets(for: beh))
             let diffs = computeDrift(expected: expected, actual: actuals)
             if diffs.isEmpty {
                 syncMap[ptr.id] = .inSync(behaviorId: beh.id)
@@ -3974,17 +4051,17 @@ final class AppState {
         rebuildIndices()
         saveUserStore()
 
+        let compiled = compiledTargets(for: beh)
         for mBtn in targetsToLink {
             guard let pHref = presetHref(for: mBtn, slot: slot) else { continue }
             let ptrKey = "\(mBtn.href)::\(slot.rawValue)"
-            await pushTargetsToHardwarePreset(presetHref: pHref, targets: beh.targets, markPointerKey: ptrKey)
+            await pushTargetsToHardwarePreset(presetHref: pHref, targets: compiled, markPointerKey: ptrKey)
         }
     }
 
-    /// Detach a button (plus any mirrored twins so twins remain 100% identical) from its linked button group.
-    /// Automatically dissolves the underlying link group if fewer than 2 buttons remain.
+    /// Detach a button (plus any mirrored twins so twins remain 100% identical) from its Scene.
+    /// Scenes remain available (including unmapped scenes) until explicitly deleted.
     func breakLink(buttonHref: String, slot: PresetSlot) {
-        let oldGroupId = pointer(for: buttonHref, slot: slot)?.behaviorId
         if let btn = buttonByHref[buttonHref] {
             for mBtn in mirroredButtons(for: btn) {
                 let ptrKey = "\(mBtn.href)::\(slot.rawValue)"
@@ -3994,24 +4071,24 @@ final class AppState {
             let ptrKey = "\(buttonHref)::\(slot.rawValue)"
             userStore.pointers.removeAll { $0.id == ptrKey }
         }
-        // Clean up group if <= 1 button remains linked to it
-        if let gid = oldGroupId {
-            let remaining = userStore.pointers.filter { $0.behaviorId == gid }
-            if remaining.count <= 1 {
-                userStore.pointers.removeAll { $0.behaviorId == gid }
-                userStore.behaviors.removeAll { $0.id == gid }
-                if selection == .behavior(gid) { selection = .none }
-            }
-        }
         rebuildIndices()
         saveUserStore()
     }
 
-    /// Save edits to a Shared Behavior ("Class") and push diffs to EVERY linked keypad button on RA3 hardware!
+    /// Save edits to a Scene (`LightingBehavior`) and push compiled diffs to EVERY linked keypad button on RA3 hardware!
     func saveBehaviorAndPushAll(_ updated: LightingBehavior) async {
         guard let idx = userStore.behaviors.firstIndex(where: { $0.id == updated.id }) else { return }
         var copy = updated
-        copy.targets = expandLinkedLightTargets(copy.targets)
+        // Strip redundant direct targets already owned by bound RoomPresets so presets stay authoritative
+        var presetOwnedZones: Set<String> = []
+        for ref in copy.roomPresetRefs {
+            if let rp = roomPresetById[ref.presetId] {
+                for t in expandLinkedLightTargets(rp.targets) {
+                    presetOwnedZones.insert(t.zoneHref)
+                }
+            }
+        }
+        copy.targets = expandLinkedLightTargets(copy.targets).filter { !presetOwnedZones.contains($0.zoneHref) }
         copy.updatedAt = Date()
         userStore.behaviors[idx] = copy
         rebuildIndices()
@@ -4028,12 +4105,13 @@ final class AppState {
             statusBanner = nil
         }
 
+        let compiledBase = compiledTargets(for: copy)
         do {
             for ptr in linked {
                 guard let btn = buttonByHref[ptr.buttonHref],
                       let pHref = presetHref(for: btn, slot: ptr.slot) else { continue }
                 let current = assignmentsByPreset[pHref] ?? []
-                let resolved = expandLinkedLightTargets(ptr.resolvedTargets(from: copy))
+                let resolved = expandLinkedLightTargets(ptr.resolvedTargets(fromCompiledBase: compiledBase))
                 let synced = try await LEAPSyncEngine.syncPreset(
                     client: client,
                     presetHref: pHref,
@@ -4097,8 +4175,558 @@ final class AppState {
         guard let beh = behaviorById[pointer.behaviorId],
               let btn = buttonByHref[pointer.buttonHref],
               let pHref = presetHref(for: btn, slot: pointer.slot) else { return }
-        let resolved = expandLinkedLightTargets(pointer.resolvedTargets(from: beh))
+        let resolved = expandLinkedLightTargets(pointer.resolvedTargets(fromCompiledBase: compiledTargets(for: beh)))
         await pushTargetsToHardwarePreset(presetHref: pHref, targets: resolved, markPointerKey: pointer.id)
+    }
+
+    // MARK: - Room Presets & 1-Level Scene Compiler
+
+    /// All saved RoomPresets belonging to a room, sorted with Bright/Day first and Off last.
+    func roomPresets(forRoom roomId: String) -> [RoomPreset] {
+        userStore.roomPresets
+            .filter { $0.roomId == roomId }
+            .sorted { a, b in
+                let rankA = presetSortRank(a)
+                let rankB = presetSortRank(b)
+                if rankA != rankB { return rankA < rankB }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+    }
+
+    private func presetSortRank(_ p: RoomPreset) -> Int {
+        let n = p.name.lowercased()
+        if p.isAllOff || n == "off" { return 90 }
+        if n.contains("bright") || n.contains("day") || n.contains("morning") || n.contains("home") { return 10 }
+        if n.contains("dinner") || n.contains("evening") { return 20 }
+        if n.contains("party") || n.contains("lounge") || n.contains("relax") { return 30 }
+        if n.contains("low") || n.contains("dim") || n.contains("movie") { return 40 }
+        if n.contains("night") || n.contains("bed") || n.contains("sleep") { return 50 }
+        return 60
+    }
+
+    /// Deterministic 1-level compiler: merges bound RoomPresets over direct/custom targets and expands Linked Lights.
+    func compiledTargets(roomBindings: [RoomPresetBinding], directTargets: [BehaviorTarget]) -> [BehaviorTarget] {
+        var map: [String: BehaviorTarget] = [:]
+        for t in expandLinkedLightTargets(directTargets) {
+            map[t.zoneHref] = t
+        }
+        for binding in roomBindings {
+            guard let preset = roomPresetById[binding.presetId] else { continue }
+            for t in expandLinkedLightTargets(preset.targets) {
+                map[t.zoneHref] = t
+            }
+        }
+        return map.values.sorted { $0.zoneHref < $1.zoneHref }
+    }
+
+    /// Compiled flat targets for a Scene (`LightingBehavior`), resolving all 1-level `roomPresetRefs`.
+    func compiledTargets(for behavior: LightingBehavior) -> [BehaviorTarget] {
+        compiledTargets(roomBindings: behavior.roomPresetRefs, directTargets: behavior.targets)
+    }
+
+    /// Active room preset bindings for a button (inheriting from its Scene if linked, otherwise its own bindings).
+    func effectiveRoomBindings(forButtonHref buttonHref: String, slot: PresetSlot) -> [RoomPresetBinding] {
+        let key = "\(buttonHref)::\(slot.rawValue)"
+        if let ptr = pointer(for: buttonHref, slot: slot), let beh = behaviorById[ptr.behaviorId] {
+            return beh.roomPresetRefs
+        }
+        return userStore.buttonRoomBindings[key] ?? []
+    }
+
+    /// True if every target in this RoomPreset matches the real-time live levels right now (±2% for dimmers).
+    func isRoomPresetLiveMatch(_ preset: RoomPreset) -> Bool {
+        let expanded = expandLinkedLightTargets(preset.targets)
+        guard !expanded.isEmpty else { return false }
+        for t in expanded {
+            let live = zoneLevels[t.zoneHref] ?? 0
+            switch t.kind {
+            case .dimmed:
+                if t.level == 0 {
+                    if live != 0 { return false }
+                } else {
+                    if abs(live - t.level) > 2 { return false }
+                }
+            case .switched:
+                if t.switchedOn != (live > 0) { return false }
+            }
+        }
+        return true
+    }
+
+    /// Live-activates a RoomPreset directly over LEAP right now (no wall button required).
+    func activateRoomPreset(_ preset: RoomPreset) {
+        previewTargetsLive(preset.targets)
+        let rName = room(byId: preset.roomId)?.name ?? "Room"
+        statusBanner = "Activated \(rName) · \(preset.name)"
+        clearStatusBannerSoon()
+    }
+
+    /// Live-activates any Scene (mapped or unmapped, e.g. Party / Cleaning) directly over LEAP right now.
+    func activateScene(_ scene: LightingBehavior) {
+        let targets = compiledTargets(for: scene)
+        guard !targets.isEmpty else { return }
+        previewTargetsLive(targets)
+        statusBanner = "Activated Scene '\(scene.name)' (\(targets.count) light\(targets.count == 1 ? "" : "s"))"
+        clearStatusBannerSoon()
+    }
+
+    /// Captures the current live dimmer/switch state of a room into a new RoomPreset.
+    @discardableResult
+    func snapshotRoomPreset(roomId: String, name: String) -> RoomPreset {
+        let roomZones = zones.filter { self.roomId(for: $0) == roomId }
+        var targets: [BehaviorTarget] = []
+        for z in roomZones {
+            let lvl = zoneLevels[z.href] ?? 0
+            // Skip utility fans/sound machines unless currently turned on so snapshots stay clean
+            if isFanOrUnsafeToPulse(z) && lvl == 0 { continue }
+            if z.isSwitched {
+                targets.append(BehaviorTarget(zoneHref: z.href, kind: .switched, level: lvl > 0 ? 100 : 0, switchedOn: lvl > 0, fadeTime: "0", delayTime: "0"))
+            } else {
+                targets.append(BehaviorTarget(zoneHref: z.href, kind: .dimmed, level: lvl, switchedOn: lvl > 0, fadeTime: "2", delayTime: "0"))
+            }
+        }
+        return createRoomPreset(roomId: roomId, name: name, targets: targets)
+    }
+
+    @discardableResult
+    func createRoomPreset(roomId: String, name: String, targets: [BehaviorTarget]) -> RoomPreset {
+        let expanded = expandLinkedLightTargets(targets)
+        let preset = RoomPreset(roomId: roomId, name: name.trimmingCharacters(in: .whitespacesAndNewlines), targets: expanded)
+        userStore.roomPresets.append(preset)
+        rebuildIndices()
+        saveUserStore()
+        return preset
+    }
+
+    func deleteRoomPreset(_ id: UUID) {
+        // Materialize preset targets back into any Scene that referenced it so nothing is lost
+        if let preset = roomPresetById[id] {
+            let expanded = expandLinkedLightTargets(preset.targets)
+            for idx in userStore.behaviors.indices {
+                if userStore.behaviors[idx].roomPresetRefs.contains(where: { $0.presetId == id }) {
+                    userStore.behaviors[idx].roomPresetRefs.removeAll { $0.presetId == id }
+                    var map = Dictionary(uniqueKeysWithValues: userStore.behaviors[idx].targets.map { ($0.zoneHref, $0) })
+                    for t in expanded { map[t.zoneHref] = t }
+                    userStore.behaviors[idx].targets = map.values.sorted { $0.zoneHref < $1.zoneHref }
+                }
+            }
+        }
+        for key in Array(userStore.buttonRoomBindings.keys) {
+            userStore.buttonRoomBindings[key]?.removeAll { $0.presetId == id }
+            if userStore.buttonRoomBindings[key]?.isEmpty == true {
+                userStore.buttonRoomBindings.removeValue(forKey: key)
+            }
+        }
+        userStore.roomPresets.removeAll { $0.id == id }
+        if focusedRoomPresetId == id { focusedRoomPresetId = nil }
+        rebuildIndices()
+        saveUserStore()
+    }
+
+    /// Saves edits to a RoomPreset and compiles + pushes updates to EVERY Scene & Button referencing it on RA3!
+    func saveRoomPresetAndPushAll(_ updated: RoomPreset) async {
+        guard let idx = userStore.roomPresets.firstIndex(where: { $0.id == updated.id }) else { return }
+        var copy = updated
+        copy.targets = expandLinkedLightTargets(copy.targets)
+        copy.updatedAt = Date()
+        userStore.roomPresets[idx] = copy
+        rebuildIndices()
+        saveUserStore()
+
+        // 1. Update all Scenes referencing this preset
+        let affectedScenes = userStore.behaviors.filter { $0.roomPresetRefs.contains { $0.presetId == copy.id } }
+        var pushedButtonKeys: Set<String> = []
+
+        for scene in affectedScenes {
+            await saveBehaviorAndPushAll(scene)
+            for ptr in userStore.pointers where ptr.behaviorId == scene.id {
+                pushedButtonKeys.insert(ptr.id)
+            }
+        }
+
+        // 2. Update all standalone buttons referencing this preset (not already covered by a Scene)
+        for (btnKey, bindings) in userStore.buttonRoomBindings where bindings.contains(where: { $0.presetId == copy.id }) {
+            guard !pushedButtonKeys.contains(btnKey) else { continue }
+            let parts = btnKey.components(separatedBy: "::")
+            guard parts.count == 2,
+                  let btn = buttonByHref[parts[0]],
+                  let slot = PresetSlot(rawValue: parts[1]),
+                  let pHref = presetHref(for: btn, slot: slot) else { continue }
+
+            let current = assignmentsByPreset[pHref] ?? []
+            let direct = current.map { a in
+                BehaviorTarget(zoneHref: a.zoneHref, kind: a.kind, level: a.level ?? 0, switchedOn: a.switchedOn ?? false, fadeTime: a.fadeTime, delayTime: a.delayTime)
+            }.filter { t in
+                guard let z = zoneByHref[t.zoneHref] else { return true }
+                return self.roomId(for: z) != copy.roomId
+            }
+            let compiled = compiledTargets(roomBindings: bindings, directTargets: direct)
+            await pushTargetsToHardwarePreset(presetHref: pHref, targets: compiled, markPointerKey: nil)
+            pushedButtonKeys.insert(btnKey)
+        }
+
+        let rName = room(byId: copy.roomId)?.name ?? "Room"
+        let totalButtons = pushedButtonKeys.count
+        if totalButtons > 0 {
+            statusBanner = "Updated '\(rName) · \(copy.name)' across \(totalButtons) button\(totalButtons == 1 ? "" : "s") on RA3"
+        } else {
+            statusBanner = "Saved '\(rName) · \(copy.name)'"
+        }
+        clearStatusBannerSoon()
+    }
+
+    /// All Scenes and standalone Buttons referencing a RoomPreset ("Used by" provenance, deduplicated by mirror group).
+    func usages(of presetId: UUID) -> [RoomPresetUsage] {
+        var result: [RoomPresetUsage] = []
+        for beh in userStore.behaviors where beh.roomPresetRefs.contains(where: { $0.presetId == presetId }) {
+            let btnCount = linkedButtons(for: beh.id).count
+            let sub = btnCount > 0 ? "Scene · \(btnCount) button\(btnCount == 1 ? "" : "s")" : "Unmapped Scene"
+            result.append(RoomPresetUsage(id: "scene::\(beh.id.uuidString)", title: beh.name, subtitle: sub, kind: .scene(beh.id)))
+        }
+
+        var seenMirrorSlot: Set<String> = []
+        for (btnKey, bindings) in userStore.buttonRoomBindings where bindings.contains(where: { $0.presetId == presetId }) {
+            let parts = btnKey.components(separatedBy: "::")
+            guard parts.count == 2,
+                  let btn = buttonByHref[parts[0]],
+                  let kp = keypadByHref[btn.deviceHref],
+                  let slot = PresetSlot(rawValue: parts[1]) else { continue }
+            if pointer(for: btn.href, slot: slot) != nil { continue }
+
+            if let mg = mirrorGroup(for: kp.href) {
+                let dedupe = "\(mg.id.uuidString)::\(btn.buttonNumber)::\(slot.rawValue)"
+                if !seenMirrorSlot.insert(dedupe).inserted { continue }
+                result.append(RoomPresetUsage(
+                    id: "btn::\(btnKey)",
+                    title: "\(mg.name) · #\(btn.buttonNumber) \(btn.displayLabel)",
+                    subtitle: "Mirrored Keypads",
+                    kind: .button(keypadHref: kp.href, buttonHref: btn.href, slot: slot)
+                ))
+            } else {
+                result.append(RoomPresetUsage(
+                    id: "btn::\(btnKey)",
+                    title: "\(displayName(for: kp)) · #\(btn.buttonNumber) \(btn.displayLabel)",
+                    subtitle: roomName(for: kp),
+                    kind: .button(keypadHref: kp.href, buttonHref: btn.href, slot: slot)
+                ))
+            }
+        }
+        return result.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    /// Binds a Room to a RoomPreset on a standalone Button (plus mirrored twins) or on its linked Scene, pushing to RA3.
+    func bindRoomPreset(
+        roomId: String,
+        presetId: UUID,
+        onButton button: LutronButton,
+        slot: PresetSlot,
+        currentDraftTargets: [BehaviorTarget]
+    ) async {
+        guard let preset = roomPresetById[presetId] else { return }
+
+        if let ptr = pointer(for: button.href, slot: slot), var beh = behaviorById[ptr.behaviorId] {
+            beh.roomPresetRefs.removeAll { $0.roomId == roomId }
+            beh.roomPresetRefs.append(RoomPresetBinding(roomId: roomId, presetId: presetId))
+            beh.targets.removeAll { t in
+                guard let z = zoneByHref[t.zoneHref] else { return false }
+                return self.roomId(for: z) == roomId
+            }
+            await saveBehaviorAndPushAll(beh)
+            return
+        }
+
+        let siblings = mirroredButtons(for: button)
+        for mBtn in siblings {
+            let key = "\(mBtn.href)::\(slot.rawValue)"
+            var list = userStore.buttonRoomBindings[key] ?? []
+            list.removeAll { $0.roomId == roomId }
+            list.append(RoomPresetBinding(roomId: roomId, presetId: presetId))
+            userStore.buttonRoomBindings[key] = list
+        }
+        rebuildIndices()
+        saveUserStore()
+
+        let otherRooms = expandLinkedLightTargets(currentDraftTargets).filter { t in
+            guard let z = zoneByHref[t.zoneHref] else { return true }
+            return self.roomId(for: z) != roomId
+        }
+        let merged = compiledTargets(roomBindings: [RoomPresetBinding(roomId: roomId, presetId: presetId)], directTargets: otherRooms)
+        await saveStandalonePreset(button: button, slot: slot, targets: merged)
+        statusBanner = "Bound \(room(byId: roomId)?.name ?? "Room") → '\(preset.name)'"
+        clearStatusBannerSoon()
+    }
+
+    /// Detaches a Room Preset binding on a Button or its Scene while keeping the exact same light levels as Custom.
+    func detachRoomPreset(roomId: String, onButton button: LutronButton, slot: PresetSlot) {
+        if let ptr = pointer(for: button.href, slot: slot),
+           let idx = userStore.behaviors.firstIndex(where: { $0.id == ptr.behaviorId }) {
+            let beh = userStore.behaviors[idx]
+            if let ref = beh.roomPresetRefs.first(where: { $0.roomId == roomId }),
+               let preset = roomPresetById[ref.presetId] {
+                var map = Dictionary(uniqueKeysWithValues: beh.targets.map { ($0.zoneHref, $0) })
+                for t in expandLinkedLightTargets(preset.targets) { map[t.zoneHref] = t }
+                userStore.behaviors[idx].targets = map.values.sorted { $0.zoneHref < $1.zoneHref }
+                userStore.behaviors[idx].roomPresetRefs.removeAll { $0.roomId == roomId }
+            }
+        } else {
+            for mBtn in mirroredButtons(for: button) {
+                let key = "\(mBtn.href)::\(slot.rawValue)"
+                userStore.buttonRoomBindings[key]?.removeAll { $0.roomId == roomId }
+                if userStore.buttonRoomBindings[key]?.isEmpty == true {
+                    userStore.buttonRoomBindings.removeValue(forKey: key)
+                }
+            }
+        }
+        rebuildIndices()
+        saveUserStore()
+    }
+
+    /// Canonical signature of a room's target list for deduplicating Auto-Discovered presets.
+    private func canonicalRoomSignature(_ targets: [BehaviorTarget]) -> String {
+        expandLinkedLightTargets(targets)
+            .sorted { $0.zoneHref < $1.zoneHref }
+            .map { t in
+                t.kind == .dimmed ? "\(t.zoneHref)=d\(t.level)" : "\(t.zoneHref)=s\(t.switchedOn ? 1 : 0)"
+            }
+            .joined(separator: "|")
+    }
+
+    /// Scans every keypad button in the home and auto-discovers distinct light settings for `roomId` not yet saved as Presets.
+    func discoveredRoomPresets(forRoom roomId: String) -> [DiscoveredRoomPreset] {
+        let existingSigs = Set(roomPresets(forRoom: roomId).map { canonicalRoomSignature($0.targets) })
+
+        struct Bucket {
+            var targets: [BehaviorTarget]
+            var buttonKeys: [String] = []
+            var behaviorIds: Set<UUID> = []
+            var rawButtonNames: [String] = []
+            var sourceLabels: [String] = []
+            var seenCallers: Set<String> = []
+        }
+
+        var buckets: [String: Bucket] = [:]
+
+        for kp in primaryKeypads where !kp.isPhantom || showPhantomKeypads {
+            for btn in kp.programmedButtons {
+                let slot: PresetSlot = .primary
+                guard let pHref = presetHref(for: btn, slot: slot),
+                      let assigns = assignmentsByPreset[pHref], !assigns.isEmpty else { continue }
+                let roomAssigns = assigns.filter { a in
+                    guard let z = zoneByHref[a.zoneHref] else { return false }
+                    return self.roomId(for: z) == roomId
+                }
+                guard !roomAssigns.isEmpty else { continue }
+
+                let targets = roomAssigns.map { a in
+                    BehaviorTarget(
+                        zoneHref: a.zoneHref,
+                        kind: a.kind,
+                        level: a.level ?? 0,
+                        switchedOn: a.switchedOn ?? false,
+                        fadeTime: a.fadeTime,
+                        delayTime: a.delayTime
+                    )
+                }
+                let sig = canonicalRoomSignature(targets)
+                if existingSigs.contains(sig) { continue }
+
+                var bucket = buckets[sig] ?? Bucket(targets: expandLinkedLightTargets(targets))
+                let btnKey = "\(btn.href)::\(slot.rawValue)"
+
+                if let ptr = pointer(for: btn.href, slot: slot), let beh = behaviorById[ptr.behaviorId] {
+                    let behRoomTargets = compiledTargets(for: beh).filter { t in
+                        guard let z = zoneByHref[t.zoneHref] else { return false }
+                        return self.roomId(for: z) == roomId
+                    }
+                    if canonicalRoomSignature(behRoomTargets) == sig {
+                        bucket.buttonKeys.append(btnKey)
+                        bucket.behaviorIds.insert(beh.id)
+                        let callerKey = "beh::\(beh.id.uuidString)"
+                        if bucket.seenCallers.insert(callerKey).inserted {
+                            bucket.sourceLabels.append(beh.name)
+                            bucket.rawButtonNames.append(beh.name)
+                        }
+                    } else {
+                        // Local override on a linked button — never bind onto the shared Scene!
+                        let callerKey = "btn::\(btnKey)"
+                        if bucket.seenCallers.insert(callerKey).inserted {
+                            bucket.sourceLabels.append("\(displayName(for: kp)) · \(btn.displayLabel) (override)")
+                            bucket.rawButtonNames.append(btn.displayLabel)
+                        }
+                    }
+                } else if let mg = mirrorGroup(for: kp.href) {
+                    bucket.buttonKeys.append(btnKey)
+                    let callerKey = "mg::\(mg.id.uuidString)::\(btn.buttonNumber)::\(slot.rawValue)"
+                    if bucket.seenCallers.insert(callerKey).inserted {
+                        bucket.sourceLabels.append("\(mg.name) · \(btn.displayLabel)")
+                        bucket.rawButtonNames.append(btn.displayLabel)
+                    }
+                } else {
+                    bucket.buttonKeys.append(btnKey)
+                    let callerKey = "btn::\(btnKey)"
+                    if bucket.seenCallers.insert(callerKey).inserted {
+                        bucket.sourceLabels.append("\(displayName(for: kp)) · \(btn.displayLabel)")
+                        bucket.rawButtonNames.append(btn.displayLabel)
+                    }
+                }
+                buckets[sig] = bucket
+            }
+        }
+
+        return buckets.map { sig, b in
+            let suggested = inferDiscoveredPresetName(from: b.rawButtonNames, targets: b.targets, roomName: room(byId: roomId)?.name ?? "")
+            return DiscoveredRoomPreset(
+                id: sig,
+                roomId: roomId,
+                suggestedName: suggested,
+                targets: b.targets,
+                sourceButtonKeys: b.buttonKeys,
+                sourceBehaviorIds: Array(b.behaviorIds),
+                sourceLabels: b.sourceLabels,
+                callerCount: b.seenCallers.count
+            )
+        }
+        .sorted { a, b in
+            let pa = RoomPreset(roomId: a.roomId, name: a.suggestedName, targets: a.targets)
+            let pb = RoomPreset(roomId: b.roomId, name: b.suggestedName, targets: b.targets)
+            let ra = presetSortRank(pa), rb = presetSortRank(pb)
+            if ra != rb { return ra < rb }
+            return a.callerCount > b.callerCount
+        }
+    }
+
+    private func inferDiscoveredPresetName(from names: [String], targets: [BehaviorTarget], roomName: String) -> String {
+        let allOff = !targets.isEmpty && targets.allSatisfy { $0.kind == .dimmed ? $0.level == 0 : !$0.switchedOn }
+        if allOff {
+            let targetRoomId = targets.first.flatMap { zoneByHref[$0.zoneHref] }.map { self.roomId(for: $0) } ?? ""
+            let roomTotal = zones.filter { self.roomId(for: $0) == targetRoomId }.count
+            if targets.count < roomTotal && targets.count <= 2 {
+                let firstNames = targets.compactMap { zoneByHref[$0.zoneHref]?.name.lowercased() }
+                if firstNames.allSatisfy({ $0.contains("closet") }) { return "Closets Off" }
+                if firstNames.allSatisfy({ $0.contains("fan") }) { return "Fan Off" }
+            }
+            return "Off"
+        }
+
+        let cleaned = names.map { raw -> String in
+            let s = raw.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            let low = s.lowercased()
+            if low.contains("morning") || low.contains("home") || low == "day" { return "Bright" }
+            if low == roomName.lowercased() || low == "foyer" || low == "on" || low == "on / off" { return "Bright" }
+            return s
+        }
+        var counts: [String: Int] = [:]
+        for c in cleaned where !c.isEmpty { counts[c, default: 0] += 1 }
+        if let best = counts.max(by: { a, b in
+            if a.value != b.value { return a.value < b.value }
+            return a.key.count > b.key.count
+        })?.key {
+            return best
+        }
+        let avg = targets.compactMap { $0.kind == .dimmed ? $0.level : ($0.switchedOn ? 100 : 0) }.reduce(0, +) / max(1, targets.count)
+        return avg >= 70 ? "Bright" : (avg >= 30 ? "Medium" : "Low")
+    }
+
+    /// Promotes an auto-discovered room setting into a real RoomPreset and auto-links every matching Scene & Button!
+    @discardableResult
+    func promoteDiscoveredPreset(_ discovered: DiscoveredRoomPreset, customName: String? = nil, autoLink: Bool = true) -> RoomPreset {
+        let existingNames = Set(roomPresets(forRoom: discovered.roomId).map { $0.name.lowercased() })
+        var finalName = (customName ?? discovered.suggestedName).trimmingCharacters(in: .whitespacesAndNewlines)
+        if finalName.isEmpty { finalName = "Preset" }
+        if existingNames.contains(finalName.lowercased()) {
+            var n = 2
+            while existingNames.contains("\(finalName) \(n)".lowercased()) { n += 1 }
+            finalName = "\(finalName) \(n)"
+        }
+
+        let preset = createRoomPreset(roomId: discovered.roomId, name: finalName, targets: discovered.targets)
+        guard autoLink else { return preset }
+
+        let presetZoneSet = Set(expandLinkedLightTargets(preset.targets).map(\.zoneHref))
+        for behId in discovered.sourceBehaviorIds {
+            if let idx = userStore.behaviors.firstIndex(where: { $0.id == behId }) {
+                userStore.behaviors[idx].roomPresetRefs.removeAll { $0.roomId == discovered.roomId }
+                userStore.behaviors[idx].roomPresetRefs.append(RoomPresetBinding(roomId: discovered.roomId, presetId: preset.id))
+                userStore.behaviors[idx].targets.removeAll { presetZoneSet.contains($0.zoneHref) }
+            }
+        }
+
+        let linkedBehSet = Set(discovered.sourceBehaviorIds)
+        for btnKey in discovered.sourceButtonKeys {
+            if let ptr = pointerByKey[btnKey], linkedBehSet.contains(ptr.behaviorId) { continue }
+            var list = userStore.buttonRoomBindings[btnKey] ?? []
+            list.removeAll { $0.roomId == discovered.roomId }
+            list.append(RoomPresetBinding(roomId: discovered.roomId, presetId: preset.id))
+            userStore.buttonRoomBindings[btnKey] = list
+        }
+
+        rebuildIndices()
+        saveUserStore()
+        statusBanner = "Saved '\(room(byId: discovered.roomId)?.name ?? "Room") · \(preset.name)' & linked \(discovered.callerCount) caller\(discovered.callerCount == 1 ? "" : "s")"
+        clearStatusBannerSoon()
+        return preset
+    }
+
+    /// Creates a brand-new Scene (initially unmapped, e.g. Party / Movie / Cleaning) — immediately playable in Dimwit!
+    @discardableResult
+    func createScene(
+        name: String,
+        roomPresetRefs: [RoomPresetBinding] = [],
+        targets: [BehaviorTarget] = [],
+        colorHex: String? = nil
+    ) -> LightingBehavior {
+        let palette = ["#F59E0B", "#38BDF8", "#A78BFA", "#34D399", "#FB7185", "#F97316"]
+        let color = colorHex ?? palette[userStore.behaviors.count % palette.count]
+        let beh = LightingBehavior(
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            colorHex: color,
+            roomPresetRefs: roomPresetRefs,
+            targets: expandLinkedLightTargets(targets)
+        )
+        userStore.behaviors.append(beh)
+        rebuildIndices()
+        saveUserStore()
+        selection = .behavior(beh.id)
+        return beh
+    }
+
+    /// One-click magic: creates a Cleaning Scene setting every non-fan, non-sound-machine light in the home to 100%!
+    @discardableResult
+    func createCleaningScene(name: String = "Cleaning") -> LightingBehavior {
+        var targets: [BehaviorTarget] = []
+        for z in zones where !isFanOrUnsafeToPulse(z) {
+            if z.isSwitched {
+                targets.append(BehaviorTarget(zoneHref: z.href, kind: .switched, level: 100, switchedOn: true, fadeTime: "0", delayTime: "0"))
+            } else {
+                targets.append(BehaviorTarget(zoneHref: z.href, kind: .dimmed, level: 100, switchedOn: true, fadeTime: "2", delayTime: "0"))
+            }
+        }
+        return createScene(name: name, targets: targets, colorHex: "#38BDF8")
+    }
+
+    /// Duplicates an existing physical button (inheriting its Room Preset bindings + custom lights!) into a new unmapped Scene (e.g. Party from Lounge).
+    @discardableResult
+    func duplicateButtonToScene(button: LutronButton, slot: PresetSlot, name: String) -> LightingBehavior {
+        let bindings = effectiveRoomBindings(forButtonHref: button.href, slot: slot)
+        var boundZones: Set<String> = []
+        for b in bindings {
+            if let rp = roomPresetById[b.presetId] {
+                for t in expandLinkedLightTargets(rp.targets) { boundZones.insert(t.zoneHref) }
+            }
+        }
+        let pHref = presetHref(for: button, slot: slot)
+        let assigns = pHref.flatMap { assignmentsByPreset[$0] } ?? []
+        let direct = assigns.compactMap { a -> BehaviorTarget? in
+            if boundZones.contains(a.zoneHref) { return nil }
+            return BehaviorTarget(zoneHref: a.zoneHref, kind: a.kind, level: a.level ?? 0, switchedOn: a.switchedOn ?? false, fadeTime: a.fadeTime, delayTime: a.delayTime)
+        }
+        return createScene(name: name, roomPresetRefs: bindings, targets: direct)
+    }
+
+    /// Duplicates an existing Scene (keeping all its Room Preset bindings + direct targets) into a new unmapped Scene.
+    @discardableResult
+    func duplicateScene(_ source: LightingBehavior, name: String) -> LightingBehavior {
+        createScene(name: name, roomPresetRefs: source.roomPresetRefs, targets: source.targets)
     }
 
     /// Drift resolution: pull button hardware -> OOP class (and optionally sync sibling buttons)

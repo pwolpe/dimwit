@@ -4,7 +4,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     case rooms = "Rooms"
     case controls = "Controls"
     case lights = "Lights"
-    case classes = "Links"
+    case classes = "Scenes"
 
     var id: String { rawValue }
 }
@@ -25,6 +25,9 @@ struct SidebarView: View {
     @State private var lightFilter: LightQuickFilter = .all
     @State private var showNewRoomSheet = false
     @State private var newRoomName = ""
+    @State private var showNewSceneSheet = false
+    @State private var newSceneName = ""
+    @State private var duplicateSourceButton: (button: LutronButton, slot: PresetSlot)? = nil
     @FocusState private var isSearchFocused: Bool
 
     private var searchTokens: [String] {
@@ -155,6 +158,44 @@ struct SidebarView: View {
             .padding(20)
             .frame(width: 340)
         }
+        .sheet(isPresented: $showNewSceneSheet) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(duplicateSourceButton == nil ? "New Scene" : "Duplicate Button as Scene")
+                    .font(.headline)
+                Text(duplicateSourceButton == nil
+                     ? "Create a Scene by snapping together Room Presets and lights — playable anytime in Dimwit even without a wall button."
+                     : "Creates an unmapped Scene inheriting Room Presets & lights from '\(duplicateSourceButton!.button.displayLabel)'.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("e.g. Party, Movie, Cleaning", text: $newSceneName)
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    Spacer()
+                    Button("Cancel") {
+                        duplicateSourceButton = nil
+                        showNewSceneSheet = false
+                    }
+                    Button("Create Scene") {
+                        let trimmed = newSceneName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        if let src = duplicateSourceButton {
+                            appState.duplicateButtonToScene(button: src.button, slot: src.slot, name: trimmed)
+                        } else {
+                            appState.createScene(name: trimmed)
+                        }
+                        duplicateSourceButton = nil
+                        newSceneName = ""
+                        showNewSceneSheet = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.amberAccent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(newSceneName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(20)
+            .frame(width: 350)
+        }
     }
 
     // MARK: - Universal Instant Search Results (Across Lights, Controls, Rooms & Links!)
@@ -163,11 +204,18 @@ struct SidebarView: View {
         let matchedZones = matchingZones(tokens: searchTokens)
         let matchedControls = matchingControls(tokens: searchTokens)
         let matchedRooms = appState.allRooms.filter { matchesAllTokens(searchTokens, in: $0.name) }
-        let matchedLinkedButtons = appState.userStore.behaviors.filter { beh in
+        let matchedScenes = appState.userStore.behaviors.filter { beh in
             let links = appState.linkedButtons(for: beh.id)
-            guard links.count >= 2 else { return false }
             let btnNames = links.map { "\(appState.displayName(for: $0.keypad)) \($0.button.displayLabel)" }.joined(separator: " ")
-            return matchesAllTokens(searchTokens, in: "\(beh.name) \(btnNames) linked button")
+            let rpNames = beh.roomPresetRefs.compactMap { ref -> String? in
+                guard let rp = appState.roomPresetById[ref.presetId] else { return nil }
+                return "\(appState.room(byId: ref.roomId)?.name ?? "") \(rp.name)"
+            }.joined(separator: " ")
+            return matchesAllTokens(searchTokens, in: "\(beh.name) \(btnNames) \(rpNames) scene linked button")
+        }
+        let matchedRoomPresets = appState.userStore.roomPresets.filter { rp in
+            let rName = appState.room(byId: rp.roomId)?.name ?? ""
+            return matchesAllTokens(searchTokens, in: "\(rName) \(rp.name) room preset")
         }
         let matchedMirrors = appState.userStore.mirrorGroups.filter { grp in
             let names = grp.keypadHrefs.compactMap { appState.keypadByHref[$0].map { appState.displayName(for: $0) } }.joined(separator: " ")
@@ -179,7 +227,7 @@ struct SidebarView: View {
         }
 
         let total = matchedZones.count + matchedControls.count + matchedRooms.count
-            + matchedLinkedButtons.count + matchedMirrors.count + matchedLinkedLights.count
+            + matchedScenes.count + matchedRoomPresets.count + matchedMirrors.count + matchedLinkedLights.count
 
         return Group {
             if total == 0 {
@@ -220,13 +268,21 @@ struct SidebarView: View {
                         }
                     }
 
-                    if !matchedLinkedButtons.isEmpty || !matchedMirrors.isEmpty || !matchedLinkedLights.isEmpty {
-                        Section("Links") {
+                    if !matchedScenes.isEmpty || !matchedRoomPresets.isEmpty {
+                        Section("Scenes & Presets") {
+                            ForEach(matchedScenes) { beh in
+                                linkedButtonsRow(beh)
+                            }
+                            ForEach(matchedRoomPresets) { rp in
+                                sidebarRoomPresetRow(rp)
+                            }
+                        }
+                    }
+
+                    if !matchedMirrors.isEmpty || !matchedLinkedLights.isEmpty {
+                        Section("Hardware Links") {
                             ForEach(matchedMirrors) { group in
                                 mirrorGroupRow(group)
-                            }
-                            ForEach(matchedLinkedButtons) { beh in
-                                linkedButtonsRow(beh)
                             }
                             ForEach(matchedLinkedLights) { grp in
                                 linkedLightGroupRow(grp)
@@ -284,31 +340,83 @@ struct SidebarView: View {
         }
     }
 
-    // MARK: - Unified Links Tab (Linked Keypads, Linked Buttons & Linked Lights)
+    // MARK: - Unified Scenes & Links Tab (Scenes, Room Presets, Linked Keypads & Linked Lights)
 
     private var linksList: some View {
-        let activeButtonLinks = appState.userStore.behaviors.filter { appState.linkedButtons(for: $0.id).count >= 2 }
-        let totalLinks = appState.userStore.mirrorGroups.count + activeButtonLinks.count + appState.userStore.linkedLightGroups.count
+        let allScenes = appState.userStore.behaviors
+        let allRoomPresets = appState.userStore.roomPresets.sorted { a, b in
+            let ra = appState.room(byId: a.roomId)?.name ?? ""
+            let rb = appState.room(byId: b.roomId)?.name ?? ""
+            if ra != rb { return ra.localizedCaseInsensitiveCompare(rb) == .orderedAscending }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+        let hasAnything = !allScenes.isEmpty || !allRoomPresets.isEmpty
+            || !appState.userStore.mirrorGroups.isEmpty || !appState.userStore.linkedLightGroups.isEmpty
 
         return VStack(spacing: 0) {
-            HStack {
-                Text("\(totalLinks) Active Link\(totalLinks == 1 ? "" : "s")")
+            HStack(spacing: 6) {
+                Text("\(allScenes.count) Scene\(allScenes.count == 1 ? "" : "s")")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+                if !allRoomPresets.isEmpty {
+                    Text("·")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                    Text("\(allRoomPresets.count) preset\(allRoomPresets.count == 1 ? "" : "s")")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.amberAccent)
+                }
                 Spacer()
+                Menu {
+                    Button {
+                        duplicateSourceButton = nil
+                        newSceneName = ""
+                        showNewSceneSheet = true
+                    } label: {
+                        Label("New Blank Scene…", systemImage: "sparkles")
+                    }
+                    Button {
+                        appState.createCleaningScene()
+                    } label: {
+                        Label("Cleaning Mode (All Lights 100%)", systemImage: "sun.max.fill")
+                    }
+                    Divider()
+                    Menu("Duplicate from Button…") {
+                        ForEach(appState.primaryKeypads) { kp in
+                            Menu("\(appState.roomName(for: kp)) · \(appState.displayName(for: kp))") {
+                                ForEach(kp.programmedButtons) { btn in
+                                    Button("#\(btn.buttonNumber) \(btn.displayLabel)") {
+                                        duplicateSourceButton = (btn, .primary)
+                                        newSceneName = "\(btn.displayLabel) Copy"
+                                        showNewSceneSheet = true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.amberAccent)
+                        .frame(width: 22, height: 22)
+                        .background(Color.amberAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Create a new Scene (including Cleaning Mode or duplicating from a keypad button)")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
 
-            if totalLinks == 0 {
+            if !hasAnything {
                 VStack(spacing: 10) {
                     Spacer()
-                    Image(systemName: "infinity")
+                    Image(systemName: "sparkles")
                         .font(.system(size: 30))
                         .foregroundStyle(.secondary)
-                    Text("No Links Yet")
+                    Text("No Scenes or Links Yet")
                         .font(.subheadline.weight(.semibold))
-                    Text("Click any keypad to **Link** identical keypads together, click any button to **Link** it with buttons in other rooms, or click any light to **Link** paired lights into one.")
+                    Text("Click **+** above to create a Scene like **Party** or **Cleaning**, or open any Room to save reusable **Room Presets**.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -317,18 +425,26 @@ struct SidebarView: View {
                 }
             } else {
                 List {
-                    if !appState.userStore.mirrorGroups.isEmpty {
-                        Section("Linked Keypads") {
-                            ForEach(appState.userStore.mirrorGroups) { group in
-                                mirrorGroupRow(group)
+                    if !allScenes.isEmpty {
+                        Section("Scenes") {
+                            ForEach(allScenes) { beh in
+                                linkedButtonsRow(beh)
                             }
                         }
                     }
 
-                    if !activeButtonLinks.isEmpty {
-                        Section("Linked Buttons") {
-                            ForEach(activeButtonLinks) { beh in
-                                linkedButtonsRow(beh)
+                    if !allRoomPresets.isEmpty {
+                        Section("Room Presets") {
+                            ForEach(allRoomPresets) { rp in
+                                sidebarRoomPresetRow(rp)
+                            }
+                        }
+                    }
+
+                    if !appState.userStore.mirrorGroups.isEmpty {
+                        Section("Linked Keypads") {
+                            ForEach(appState.userStore.mirrorGroups) { group in
+                                mirrorGroupRow(group)
                             }
                         }
                     }
@@ -343,6 +459,62 @@ struct SidebarView: View {
                 }
                 .listStyle(.sidebar)
             }
+        }
+    }
+
+    private func sidebarRoomPresetRow(_ rp: RoomPreset) -> some View {
+        let rName = appState.room(byId: rp.roomId)?.name ?? "Room"
+        let isLive = appState.isRoomPresetLiveMatch(rp)
+        let usageCount = appState.usages(of: rp.id).count
+
+        return HStack(spacing: 7) {
+            Image(systemName: rp.autoSymbol)
+                .foregroundStyle(isLive ? Color.amberAccent : (rp.isAllOff ? Color.secondary : Color.primary.opacity(0.8)))
+                .font(.caption.bold())
+                .frame(width: 15)
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 4) {
+                    Text(rName)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text("·")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                    Text(rp.name)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(isLive ? Color.amberAccent : Color.primary)
+                        .lineLimit(1)
+                }
+                Text(usageCount > 0
+                     ? "\(rp.targets.count) light\(rp.targets.count == 1 ? "" : "s") · \(usageCount) linked"
+                     : "\(rp.targets.count) light\(rp.targets.count == 1 ? "" : "s")")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+
+            Button {
+                appState.activateRoomPreset(rp)
+            } label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(isLive ? Color.amberAccent : Color.secondary)
+                    .frame(width: 22, height: 22)
+                    .background(Color.white.opacity(0.06), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Activate \(rName) · \(rp.name) live")
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            appState.focusedRoomPresetId = rp.id
+            appState.selection = .area(rp.roomId)
+        }
+        .onHover { hovering in
+            appState.hoveredPresetPreviewTargets = hovering ? rp.targets : nil
         }
     }
 
@@ -402,42 +574,62 @@ struct SidebarView: View {
     private func linkedButtonsRow(_ beh: LightingBehavior) -> some View {
         let links = appState.linkedButtons(for: beh.id)
         let driftCount = links.filter { $0.state.isDrifted }.count
-        let overrideTotal = links.filter { $0.pointer.hasOverrides }.count
-        let summary = links.map { link -> String in
-            let suffix = link.pointer.hasOverrides ? " +\(link.pointer.overrideCount)" : ""
-            return "\(appState.displayName(for: link.keypad)) · \(link.button.displayLabel)\(suffix)"
-        }.joined(separator: " ⇄ ")
-        return HStack(spacing: 8) {
-            Image(systemName: "infinity")
+        let compiled = appState.compiledTargets(for: beh)
+        let summary: String = {
+            if links.isEmpty {
+                let presetNote = beh.roomPresetRefs.isEmpty ? "" : "\(beh.roomPresetRefs.count) preset\(beh.roomPresetRefs.count == 1 ? "" : "s") · "
+                return "Unmapped · \(presetNote)\(compiled.count) light\(compiled.count == 1 ? "" : "s")"
+            }
+            return links.map { link -> String in
+                let suffix = link.pointer.hasOverrides ? " +\(link.pointer.overrideCount)" : ""
+                return "\(appState.displayName(for: link.keypad)) · \(link.button.displayLabel)\(suffix)"
+            }.joined(separator: " ⇄ ")
+        }()
+        return HStack(spacing: 7) {
+            Image(systemName: links.isEmpty ? beh.autoSymbol : "infinity")
                 .foregroundStyle(beh.swiftColor)
                 .font(.caption.bold())
+                .frame(width: 15)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(beh.name)
                         .font(.callout.weight(.medium))
                         .lineLimit(1)
-                    if overrideTotal > 0 {
-                        Text("\(overrideTotal) custom")
-                            .font(.system(size: 8.5, weight: .semibold))
+                    if !beh.roomPresetRefs.isEmpty {
+                        Text("\(beh.roomPresetRefs.count)P")
+                            .font(.system(size: 8.5, weight: .bold))
                             .padding(.horizontal, 4.5)
                             .padding(.vertical, 1)
-                            .background(Color.purple.opacity(0.18), in: Capsule())
-                            .foregroundStyle(.purple)
+                            .background(Color.amberAccent.opacity(0.18), in: Capsule())
+                            .foregroundStyle(.amberAccent)
                     }
                 }
-                Text(summary.isEmpty ? "\(beh.targets.count) lights" : summary)
+                Text(summary)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 4)
             if driftCount > 0 {
-                Text("\(driftCount) out of sync")
+                Text("\(driftCount) drift")
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(Color.orange.opacity(0.22), in: Capsule())
                     .foregroundStyle(.orange)
+            }
+            if !compiled.isEmpty {
+                Button {
+                    appState.activateScene(beh)
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 9))
+                        .foregroundStyle(beh.swiftColor)
+                        .frame(width: 22, height: 22)
+                        .background(beh.swiftColor.opacity(0.14), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Run '\(beh.name)' live right now")
             }
         }
         .padding(.vertical, 2)
@@ -445,6 +637,9 @@ struct SidebarView: View {
         .listRowBackground(appState.selection == .behavior(beh.id) ? Color.accentColor.opacity(0.22) : Color.clear)
         .onTapGesture {
             appState.selection = .behavior(beh.id)
+        }
+        .onHover { hovering in
+            appState.hoveredPresetPreviewTargets = hovering ? compiled : nil
         }
     }
 

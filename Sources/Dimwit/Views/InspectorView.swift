@@ -2155,6 +2155,10 @@ private struct SelectedButtonDirectEditor: View {
     @State private var showLadderSheet = false
     @State private var loadedKey: String = ""
     @State private var showEngravingEditor = false
+    @State private var showSaveAsSceneSheet = false
+    @State private var newVirtualSceneName = ""
+    @State private var promoteRoomContext: (roomId: String, roomName: String, targets: [BehaviorTarget])? = nil
+    @State private var promoteRoomPresetName = ""
 
     private var finish: FaceplateFinish {
         appState.finish(for: keypad.href)
@@ -2523,17 +2527,73 @@ private struct SelectedButtonDirectEditor: View {
             // Inline contextual Smart Fix pill ONLY if this specific button has a real issue!
             inlineButtonAuditPill
 
-            // Lights section immediately below — split cleanly into Active (Lit) vs compact Turning Off!
+            // Lights section immediately below — Bound Room Presets + Active (Lit) vs compact Turning Off!
             lightsHeaderBar
 
-            if draftTargets.isEmpty {
-                Text("No lights assigned yet. Click **+ Add** to assign lights.")
+            let activeBindings = appState.effectiveRoomBindings(forButtonHref: button.href, slot: activeSlot)
+            let boundZoneHrefs: Set<String> = {
+                var set: Set<String> = []
+                for b in activeBindings {
+                    if let rp = appState.roomPresetById[b.presetId] {
+                        for t in appState.expandLinkedLightTargets(rp.targets) {
+                            set.insert(appState.primaryZoneHref(for: t.zoneHref))
+                        }
+                    }
+                }
+                return set
+            }()
+
+            if !activeBindings.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("ROOM PRESETS (\(activeBindings.count))")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .tracking(0.8)
+                        .foregroundStyle(.secondary)
+
+                    ForEach(activeBindings) { binding in
+                        BoundRoomPresetCard(
+                            binding: binding,
+                            onSwapPreset: { newPresetId in
+                                if let rp = appState.roomPresetById[newPresetId], livePreviewWhileEditing {
+                                    appState.previewTargetsLive(rp.targets)
+                                }
+                                Task {
+                                    await appState.bindRoomPreset(
+                                        roomId: binding.roomId,
+                                        presetId: newPresetId,
+                                        onButton: button,
+                                        slot: activeSlot,
+                                        currentDraftTargets: draftTargets
+                                    )
+                                }
+                            },
+                            onDetachToCustom: {
+                                appState.detachRoomPreset(roomId: binding.roomId, onButton: button, slot: activeSlot)
+                            },
+                            onRemoveRoom: nil
+                        )
+                    }
+                }
+            }
+
+            let customIndices = draftTargets.indices.filter { !boundZoneHrefs.contains(appState.primaryZoneHref(for: draftTargets[$0].zoneHref)) }
+
+            if draftTargets.isEmpty && activeBindings.isEmpty {
+                Text("No lights assigned yet. Click **+ Add** to snap a Room Preset or assign individual lights.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 6)
-            } else {
-                let activeIndices = draftTargets.indices.filter { isTargetActive(draftTargets[$0]) }
-                let offIndices = draftTargets.indices.filter { !isTargetActive(draftTargets[$0]) }
+            } else if !customIndices.isEmpty {
+                let activeIndices = customIndices.filter { isTargetActive(draftTargets[$0]) }
+                let offIndices = customIndices.filter { !isTargetActive(draftTargets[$0]) }
+
+                if !activeBindings.isEmpty {
+                    Text("OTHER LIGHTS (\(customIndices.count))")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .tracking(0.8)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                }
 
                 if !activeIndices.isEmpty {
                     VStack(spacing: 6) {
@@ -2542,7 +2602,7 @@ private struct SelectedButtonDirectEditor: View {
                         }
                     }
                 } else if !offIndices.isEmpty {
-                    Text("All \(offIndices.count) light\(offIndices.count == 1 ? "" : "s") in this button turn Off.")
+                    Text("All \(offIndices.count) other light\(offIndices.count == 1 ? "" : "s") in this button turn Off.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -2671,6 +2731,74 @@ private struct SelectedButtonDirectEditor: View {
                 referenceButton: button,
                 baseTargets: draftTargets
             )
+        }
+        .sheet(isPresented: $showSaveAsSceneSheet) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Save as New Scene")
+                    .font(.headline)
+                Text("Creates a reusable Scene starting from '#\(button.buttonNumber) \(button.displayLabel)' (inheriting its Room Presets & lights) — playable anytime in Dimwit even without a wall button.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("e.g. Party, Movie, Late Night", text: $newVirtualSceneName)
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { showSaveAsSceneSheet = false }
+                    Button("Create Scene") {
+                        let trimmed = newVirtualSceneName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        appState.duplicateButtonToScene(button: button, slot: activeSlot, name: trimmed)
+                        showSaveAsSceneSheet = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.amberAccent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(newVirtualSceneName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(20)
+            .frame(width: 360)
+        }
+        .sheet(isPresented: Binding(
+            get: { promoteRoomContext != nil },
+            set: { if !$0 { promoteRoomContext = nil } }
+        )) {
+            if let ctx = promoteRoomContext {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Save \(ctx.roomName) as Room Preset")
+                        .font(.headline)
+                    Text("Saves these \(ctx.targets.count) \(ctx.roomName) light\(ctx.targets.count == 1 ? "" : "s") as a reusable Preset and links this button to it.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("e.g. Bright, Dinner, Lounge, Off", text: $promoteRoomPresetName)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        Spacer()
+                        Button("Cancel") { promoteRoomContext = nil }
+                        Button("Save & Link") {
+                            let name = promoteRoomPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !name.isEmpty else { return }
+                            let preset = appState.createRoomPreset(roomId: ctx.roomId, name: name, targets: ctx.targets)
+                            promoteRoomContext = nil
+                            Task {
+                                await appState.bindRoomPreset(
+                                    roomId: ctx.roomId,
+                                    presetId: preset.id,
+                                    onButton: button,
+                                    slot: activeSlot,
+                                    currentDraftTargets: draftTargets
+                                )
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.amberAccent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(promoteRoomPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(20)
+                .frame(width: 360)
+            }
         }
     }
 
@@ -2927,6 +3055,22 @@ private struct SelectedButtonDirectEditor: View {
         let usedZones = Set(draftTargets.map { appState.primaryZoneHref(for: $0.zoneHref) })
         let availableZones = appState.displayZones.filter { !usedZones.contains($0.href) }
         let groupedAvailable = Dictionary(grouping: availableZones, by: { appState.roomName(for: $0) })
+        let roomsWithPresets = appState.allRooms.filter { !appState.roomPresets(forRoom: $0.id).isEmpty }
+        let activeBoundRoomIds = Set(appState.effectiveRoomBindings(forButtonHref: button.href, slot: activeSlot).map(\.roomId))
+        let customRoomsInDraft: [(roomId: String, roomName: String, targets: [BehaviorTarget])] = {
+            var grouped: [String: [BehaviorTarget]] = [:]
+            for t in draftTargets {
+                guard let z = appState.zoneByHref[t.zoneHref] else { continue }
+                let rid = appState.roomId(for: z)
+                if !activeBoundRoomIds.contains(rid) {
+                    grouped[rid, default: []].append(t)
+                }
+            }
+            return grouped.compactMap { rid, ts in
+                guard let rName = appState.room(byId: rid)?.name else { return nil }
+                return (rid, rName, ts)
+            }.sorted { $0.roomName.localizedCaseInsensitiveCompare($1.roomName) == .orderedAscending }
+        }()
 
         return HStack(spacing: 6) {
             Text("Lights (\(draftTargets.count))")
@@ -2962,12 +3106,30 @@ private struct SelectedButtonDirectEditor: View {
                             Label("Auto-Fill Keypad Ladder…", systemImage: "chart.bar.fill")
                         }
                     }
+                    if !customRoomsInDraft.isEmpty {
+                        Divider()
+                        Menu("Save Room as Preset…") {
+                            ForEach(customRoomsInDraft, id: \.roomId) { item in
+                                Button("\(item.roomName) (\(item.targets.count) light\(item.targets.count == 1 ? "" : "s"))") {
+                                    promoteRoomPresetName = button.displayLabel
+                                    promoteRoomContext = item
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button {
+                        newVirtualSceneName = "\(button.displayLabel) Copy"
+                        showSaveAsSceneSheet = true
+                    } label: {
+                        Label("Duplicate as New Scene…", systemImage: "sparkles")
+                    }
                 } label: {
                     Label("Scale", systemImage: "slider.horizontal.below.rectangle")
                         .font(.caption.weight(.medium))
                 }
                 .controlSize(.small)
-                .help("Scale this scene or auto-generate a trim-safe dimming ladder across the keypad")
+                .help("Scale levels, save a room as a Preset, or duplicate into a new Scene")
             }
 
             if !draftTargets.isEmpty {
@@ -2985,23 +3147,54 @@ private struct SelectedButtonDirectEditor: View {
             }
 
             Menu {
-                ForEach(groupedAvailable.keys.sorted(), id: \.self) { rName in
-                    Menu(rName) {
-                        ForEach(groupedAvailable[rName] ?? []) { z in
-                            let label = appState.linkedLightGroup(for: z.href) != nil
-                                ? "∞ \(appState.lightDisplayName(for: z))"
-                                : z.name
-                            Button(label) {
-                                let currentLvl = appState.zoneLevels[z.href] ?? 100
-                                draftTargets.append(BehaviorTarget(
-                                    zoneHref: z.href,
-                                    kind: z.isSwitched ? .switched : .dimmed,
-                                    level: z.isSwitched ? (currentLvl > 0 ? 100 : 0) : (currentLvl > 0 ? currentLvl : 100),
-                                    switchedOn: true,
-                                    fadeTime: "2",
-                                    delayTime: "0"
-                                ))
-                                isDirty = true
+                if !roomsWithPresets.isEmpty {
+                    Section("Snap Room Preset") {
+                        ForEach(roomsWithPresets) { room in
+                            Menu(room.name) {
+                                ForEach(appState.roomPresets(forRoom: room.id)) { rp in
+                                    Button {
+                                        if livePreviewWhileEditing {
+                                            appState.previewTargetsLive(rp.targets)
+                                        }
+                                        Task {
+                                            await appState.bindRoomPreset(
+                                                roomId: room.id,
+                                                presetId: rp.id,
+                                                onButton: button,
+                                                slot: activeSlot,
+                                                currentDraftTargets: draftTargets
+                                            )
+                                        }
+                                    } label: {
+                                        Label(rp.name, systemImage: rp.autoSymbol)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !availableZones.isEmpty { Divider() }
+                }
+                if !availableZones.isEmpty {
+                    Section("Individual Lights") {
+                        ForEach(groupedAvailable.keys.sorted(), id: \.self) { rName in
+                            Menu(rName) {
+                                ForEach(groupedAvailable[rName] ?? []) { z in
+                                    let label = appState.linkedLightGroup(for: z.href) != nil
+                                        ? "∞ \(appState.lightDisplayName(for: z))"
+                                        : z.name
+                                    Button(label) {
+                                        let currentLvl = appState.zoneLevels[z.href] ?? 100
+                                        draftTargets.append(BehaviorTarget(
+                                            zoneHref: z.href,
+                                            kind: z.isSwitched ? .switched : .dimmed,
+                                            level: z.isSwitched ? (currentLvl > 0 ? 100 : 0) : (currentLvl > 0 ? currentLvl : 100),
+                                            switchedOn: true,
+                                            fadeTime: "2",
+                                            delayTime: "0"
+                                        ))
+                                        isDirty = true
+                                    }
+                                }
                             }
                         }
                     }
@@ -3011,7 +3204,7 @@ private struct SelectedButtonDirectEditor: View {
                     .font(.caption.weight(.medium))
             }
             .controlSize(.small)
-            .disabled(availableZones.isEmpty)
+            .disabled(availableZones.isEmpty && roomsWithPresets.isEmpty)
         }
     }
 
@@ -3432,7 +3625,7 @@ private struct DirectLightSliderRow: View {
     }
 }
 
-// MARK: - Linked Buttons Group Inspector (Opened from Links Tab or Connections Map)
+// MARK: - Scene Inspector (Supports Both Wall-Mapped & Unmapped Scenes + Composed Room Presets!)
 
 private struct LinkedButtonsInspectorView: View {
     @Environment(AppState.self) private var appState
@@ -3440,6 +3633,8 @@ private struct LinkedButtonsInspectorView: View {
 
     @State private var draft: LightingBehavior
     @State private var hasUnsavedChanges = false
+    @State private var showDuplicateSheet = false
+    @State private var duplicateName = ""
 
     private let palette = ["#A78BFA", "#F59E0B", "#38BDF8", "#34D399", "#FB7185", "#F97316"]
 
@@ -3450,30 +3645,44 @@ private struct LinkedButtonsInspectorView: View {
 
     var body: some View {
         let links = appState.linkedButtons(for: behavior.id)
+        let compiled = appState.compiledTargets(for: draft)
+        let roomsWithPresets = appState.allRooms.filter { !appState.roomPresets(forRoom: $0.id).isEmpty }
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                // 1. Scene Header + Live Play + Duplicate + Delete
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Image(systemName: "infinity")
+                    HStack(spacing: 6) {
+                        Image(systemName: draft.autoSymbol)
                             .foregroundStyle(draft.swiftColor)
                             .fontWeight(.bold)
-                        Text("Linked Buttons")
+                        Text(links.isEmpty ? "Scene (Unmapped)" : "Scene · \(links.count) Button\(links.count == 1 ? "" : "s")")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button(role: .destructive) {
-                            appState.deleteBehavior(behavior.id)
+                        Button {
+                            duplicateName = "\(draft.name) Copy"
+                            showDuplicateSheet = true
                         } label: {
-                            Label("Unlink All", systemImage: "link.badge.minus")
+                            Label("Duplicate", systemImage: "plus.square.on.square")
                                 .font(.caption2)
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
-                        .help("Unlink all buttons in this group (buttons keep their current lights)")
+                        .help("Create a new Scene starting from '\(draft.name)' (e.g. Party from Lounge)")
+
+                        Button(role: .destructive) {
+                            appState.deleteBehavior(behavior.id)
+                        } label: {
+                            Label(links.isEmpty ? "Delete" : "Unlink & Delete", systemImage: "trash")
+                                .font(.caption2)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("Delete this Scene (physical keypad buttons keep their current light levels)")
                     }
 
-                    TextField("Link Label (optional)", text: $draft.name)
+                    TextField("Scene Name", text: $draft.name)
                         .textFieldStyle(.roundedBorder)
                         .font(.headline)
                         .onChange(of: draft.name) { _, _ in hasUnsavedChanges = true }
@@ -3482,7 +3691,7 @@ private struct LinkedButtonsInspectorView: View {
                         ForEach(palette, id: \.self) { hex in
                             Circle()
                                 .fill(Color(hex: hex))
-                                .frame(width: 16, height: 16)
+                                .frame(width: 15, height: 15)
                                 .overlay(
                                     Circle().stroke(Color.white, lineWidth: draft.colorHex == hex ? 2.0 : 0).allowsHitTesting(false)
                                 )
@@ -3492,16 +3701,102 @@ private struct LinkedButtonsInspectorView: View {
                                 }
                         }
                         Spacer()
+                        Button {
+                            appState.activateScene(draft)
+                        } label: {
+                            Label("Run Live", systemImage: "play.fill")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(draft.swiftColor)
+                        .controlSize(.small)
+                        .disabled(compiled.isEmpty)
+                        .help("Fire all \(compiled.count) compiled light(s) in '\(draft.name)' live right now")
                     }
                 }
 
                 Divider()
 
-                // Linked Buttons across rooms
+                // 2. Composed Room Presets (1-Level Composition!)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("Linked Buttons (\(links.count))")
-                            .font(.headline)
+                        Text("ROOM PRESETS (\(draft.roomPresetRefs.count))")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .tracking(0.8)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Menu {
+                            if roomsWithPresets.isEmpty {
+                                Text("Save a Room Preset on any room first")
+                            } else {
+                                ForEach(roomsWithPresets) { room in
+                                    Menu(room.name) {
+                                        ForEach(appState.roomPresets(forRoom: room.id)) { rp in
+                                            Button {
+                                                draft.roomPresetRefs.removeAll { $0.roomId == room.id }
+                                                draft.roomPresetRefs.append(RoomPresetBinding(roomId: room.id, presetId: rp.id))
+                                                let rpZones = Set(appState.expandLinkedLightTargets(rp.targets).map(\.zoneHref))
+                                                draft.targets.removeAll { rpZones.contains($0.zoneHref) }
+                                                hasUnsavedChanges = true
+                                                appState.previewTargetsLive(rp.targets)
+                                            } label: {
+                                                Label(rp.name, systemImage: rp.autoSymbol)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("Add Room Preset", systemImage: "plus")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .controlSize(.mini)
+                    }
+
+                    if draft.roomPresetRefs.isEmpty {
+                        Text("Snap saved Room Presets here to build this Scene from reusable room blocks.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(draft.roomPresetRefs) { binding in
+                            BoundRoomPresetCard(
+                                binding: binding,
+                                onSwapPreset: { newPresetId in
+                                    if let idx = draft.roomPresetRefs.firstIndex(where: { $0.roomId == binding.roomId }) {
+                                        draft.roomPresetRefs[idx].presetId = newPresetId
+                                        hasUnsavedChanges = true
+                                        if let rp = appState.roomPresetById[newPresetId] {
+                                            appState.previewTargetsLive(rp.targets)
+                                        }
+                                    }
+                                },
+                                onDetachToCustom: {
+                                    if let rp = appState.roomPresetById[binding.presetId] {
+                                        var map = Dictionary(uniqueKeysWithValues: draft.targets.map { ($0.zoneHref, $0) })
+                                        for t in appState.expandLinkedLightTargets(rp.targets) { map[t.zoneHref] = t }
+                                        draft.targets = map.values.sorted { $0.zoneHref < $1.zoneHref }
+                                    }
+                                    draft.roomPresetRefs.removeAll { $0.roomId == binding.roomId }
+                                    hasUnsavedChanges = true
+                                },
+                                onRemoveRoom: {
+                                    draft.roomPresetRefs.removeAll { $0.roomId == binding.roomId }
+                                    hasUnsavedChanges = true
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Divider()
+
+                // 3. Mapped Keypad Buttons (works cleanly with 0, 1, or many!)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("MAPPED BUTTONS (\(links.count))")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .tracking(0.8)
+                            .foregroundStyle(.secondary)
                         Spacer()
                         Menu {
                             ForEach(appState.primaryKeypads) { kp in
@@ -3514,87 +3809,96 @@ private struct LinkedButtonsInspectorView: View {
                                 }
                             }
                         } label: {
-                            Label("Add Button", systemImage: "plus")
-                                .font(.caption)
+                            Label("Map to Button", systemImage: "plus")
+                                .font(.caption2.weight(.semibold))
                         }
-                        .controlSize(.small)
+                        .controlSize(.mini)
                     }
 
-                    ForEach(links, id: \.pointer.id) { item in
-                        HStack(spacing: 8) {
-                            Image(systemName: item.state.isDrifted ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                                .foregroundStyle(item.state.isDrifted ? .orange : .green)
-                                .font(.caption)
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 5) {
-                                    Text("\(appState.roomName(for: item.keypad)) · \(appState.displayName(for: item.keypad))")
-                                        .font(.caption.weight(.semibold))
+                    if links.isEmpty {
+                        Text("Not mapped to a wall keypad — run anytime from Dimwit, or map to any keypad button (including a Phantom Keypad for Siri/HomeKit).")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(links, id: \.pointer.id) { item in
+                            HStack(spacing: 8) {
+                                Image(systemName: item.state.isDrifted ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                    .foregroundStyle(item.state.isDrifted ? .orange : .green)
+                                    .font(.caption)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Text("\(appState.roomName(for: item.keypad)) · \(appState.displayName(for: item.keypad))")
+                                            .font(.caption.weight(.semibold))
+                                        if item.pointer.hasOverrides {
+                                            Text("+\(item.pointer.overrideCount)")
+                                                .font(.system(size: 9, weight: .bold))
+                                                .foregroundStyle(.amberAccent)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(Color.amberAccent.opacity(0.16), in: Capsule())
+                                        }
+                                    }
+                                    Text("Btn #\(item.button.buttonNumber): \(item.button.displayLabel)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
                                     if item.pointer.hasOverrides {
-                                        Text("+\(item.pointer.overrideCount)")
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(.amberAccent)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(Color.amberAccent.opacity(0.16), in: Capsule())
+                                        Text(appState.overrideSummary(for: item.pointer))
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(.amberAccent.opacity(0.9))
+                                            .lineLimit(1)
                                     }
                                 }
-                                Text("Btn #\(item.button.buttonNumber): \(item.button.displayLabel)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                if item.pointer.hasOverrides {
-                                    Text(appState.overrideSummary(for: item.pointer))
-                                        .font(.system(size: 9.5))
-                                        .foregroundStyle(.amberAccent.opacity(0.9))
-                                        .lineLimit(1)
+                                Spacer()
+                                Button {
+                                    appState.selection = .keypad(item.keypad.href)
+                                    appState.selectedButtonHref = item.button.href
+                                    appState.selectedSlot = item.pointer.slot
+                                } label: {
+                                    Image(systemName: "arrow.up.right.square")
+                                        .font(.caption)
                                 }
-                            }
-                            Spacer()
-                            Button {
-                                appState.selection = .keypad(item.keypad.href)
-                                appState.selectedButtonHref = item.button.href
-                                appState.selectedSlot = item.pointer.slot
-                            } label: {
-                                Image(systemName: "arrow.up.right.square")
-                                    .font(.caption)
-                            }
-                            .buttonStyle(.plain)
-                            .help("Inspect keypad")
+                                .buttonStyle(.plain)
+                                .help("Inspect keypad")
 
-                            Button {
-                                appState.breakLink(buttonHref: item.button.href, slot: item.pointer.slot)
-                            } label: {
-                                Image(systemName: "link.badge.minus")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                Button {
+                                    appState.breakLink(buttonHref: item.button.href, slot: item.pointer.slot)
+                                } label: {
+                                    Image(systemName: "link.badge.minus")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Unlink button")
                             }
-                            .buttonStyle(.plain)
-                            .help("Unlink button")
+                            .padding(8)
+                            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
                         }
-                        .padding(8)
-                        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 7))
                     }
                 }
 
                 Divider()
 
+                // 4. Additional / Direct Lights (Custom lights alongside Room Presets)
                 if !draft.targets.isEmpty {
                     Button {
                         draft.targets = appState.capturedLiveTargets(from: draft.targets)
                         hasUnsavedChanges = true
                     } label: {
-                        Label("Capture Current Live Levels", systemImage: "camera.aperture")
-                            .font(.callout.weight(.semibold))
+                        Label("Capture Live Levels (Direct Lights)", systemImage: "camera.aperture")
+                            .font(.caption.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                     .tint(draft.swiftColor)
-                    .controlSize(.regular)
-                    .help("Snapshot current real-world brightness for every light in this linked scene")
+                    .controlSize(.small)
+                    .help("Snapshot current real-world brightness for the direct lights below")
                 }
 
                 TargetListEditorView(
                     targets: $draft.targets,
-                    saveTitle: "Save & Update All \(links.count) Linked Button\(links.count == 1 ? "" : "s")",
+                    saveTitle: links.isEmpty
+                        ? "Save Scene"
+                        : "Save & Push to \(links.count) Linked Button\(links.count == 1 ? "" : "s")",
                     onSave: { newTargets in
                         draft.targets = newTargets
                         hasUnsavedChanges = false
@@ -3609,6 +3913,33 @@ private struct LinkedButtonsInspectorView: View {
             if !hasUnsavedChanges {
                 draft = newVal
             }
+        }
+        .sheet(isPresented: $showDuplicateSheet) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Duplicate Scene")
+                    .font(.headline)
+                Text("Creates a new unmapped Scene inheriting all Room Presets & lights from '\(draft.name)'.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("e.g. Party, Movie, Cleaning", text: $duplicateName)
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { showDuplicateSheet = false }
+                    Button("Create Scene") {
+                        let trimmed = duplicateName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        appState.duplicateScene(draft, name: trimmed)
+                        showDuplicateSheet = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.amberAccent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(duplicateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(20)
+            .frame(width: 340)
         }
         .id(behavior.id)
     }
@@ -3948,6 +4279,11 @@ private struct RoomInspectorView: View {
                     .padding(.vertical, 8)
                     .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
+                }
+
+                // 2.5 Room Presets (Live Halo Strip + Snapshot + Auto-Discovery)
+                if !roomZones.isEmpty {
+                    RoomPresetsSectionView(room: room)
                 }
 
                 // 3. Lights
