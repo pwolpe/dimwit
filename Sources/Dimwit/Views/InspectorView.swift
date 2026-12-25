@@ -5268,7 +5268,6 @@ struct ColdStartCalibrationSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.amberAccent.opacity(0.28), lineWidth: 1).allowsHitTesting(false))
 
             case .done(let minimum):
-                let safeCushion = min(60, minimum + 1)
                 VStack(spacing: 12) {
                     Image(systemName: "checkmark.seal.fill")
                         .font(.system(size: 32))
@@ -5276,27 +5275,19 @@ struct ColdStartCalibrationSheet: View {
                     Text("Cold-Start Minimum Found: \(minimum)%")
                         .font(.title3.bold().monospacedDigit())
                     Text(lowFailed > 0
-                         ? "Failed at \(lowFailed)%, kicked on cleanly at \(minimum)%. Saving with a +1% safety cushion (\(safeCushion)%) protects against driver warm-up variance."
+                         ? "Failed at \(lowFailed)%, kicked on cleanly at \(minimum)%."
                          : "Kicked on cleanly all the way down to \(minimum)%!")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
 
-                    HStack(spacing: 10) {
-                        Button("Save Exact \(minimum)%") {
-                            saveAndDismiss(trim: minimum)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
-
-                        Button("Save \(safeCushion)% (+1% Safe Margin)") {
-                            saveAndDismiss(trim: safeCushion)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.orange)
-                        .controlSize(.regular)
-                        .keyboardShortcut(.defaultAction)
+                    Button("Save \(minimum)%") {
+                        saveAndDismiss(trim: minimum)
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.amberAccent)
+                    .controlSize(.regular)
+                    .keyboardShortcut(.defaultAction)
                     .padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity)

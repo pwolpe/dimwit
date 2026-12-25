@@ -4364,10 +4364,14 @@ final class AppState {
     }
 
     /// Saves edits to a RoomPreset and compiles + pushes updates to EVERY Scene & Button referencing it on RA3!
+    /// Preserves unrelated lights in the same room on partial presets (e.g. closet lights alongside a bedroom lighting preset).
     func saveRoomPresetAndPushAll(_ updated: RoomPreset) async {
         guard let idx = userStore.roomPresets.firstIndex(where: { $0.id == updated.id }) else { return }
+        let oldZoneSet = Set(expandLinkedLightTargets(userStore.roomPresets[idx].targets).map(\.zoneHref))
         var copy = updated
         copy.targets = expandLinkedLightTargets(copy.targets)
+        let newZoneSet = Set(copy.targets.map(\.zoneHref))
+        let ownedByPreset = oldZoneSet.union(newZoneSet)
         copy.updatedAt = Date()
         userStore.roomPresets[idx] = copy
         rebuildIndices()
@@ -4396,10 +4400,7 @@ final class AppState {
             let current = assignmentsByPreset[pHref] ?? []
             let direct = current.map { a in
                 BehaviorTarget(zoneHref: a.zoneHref, kind: a.kind, level: a.level ?? 0, switchedOn: a.switchedOn ?? false, fadeTime: a.fadeTime, delayTime: a.delayTime)
-            }.filter { t in
-                guard let z = zoneByHref[t.zoneHref] else { return true }
-                return self.roomId(for: z) != copy.roomId
-            }
+            }.filter { !ownedByPreset.contains($0.zoneHref) }
             let compiled = compiledTargets(roomBindings: bindings, directTargets: direct)
             await pushTargetsToHardwarePreset(presetHref: pHref, targets: compiled, markPointerKey: nil)
             pushedButtonKeys.insert(btnKey)
@@ -4464,18 +4465,31 @@ final class AppState {
     ) async {
         guard let preset = roomPresetById[presetId] else { return }
 
+        let newPresetZones = Set(expandLinkedLightTargets(preset.targets).map(\.zoneHref))
+
         if let ptr = pointer(for: button.href, slot: slot), var beh = behaviorById[ptr.behaviorId] {
+            let prevZones: Set<String> = {
+                guard let prevRef = beh.roomPresetRefs.first(where: { $0.roomId == roomId }),
+                      let prevRP = roomPresetById[prevRef.presetId] else { return [] }
+                return Set(expandLinkedLightTargets(prevRP.targets).map(\.zoneHref))
+            }()
+            let replaced = prevZones.union(newPresetZones)
             beh.roomPresetRefs.removeAll { $0.roomId == roomId }
             beh.roomPresetRefs.append(RoomPresetBinding(roomId: roomId, presetId: presetId))
-            beh.targets.removeAll { t in
-                guard let z = zoneByHref[t.zoneHref] else { return false }
-                return self.roomId(for: z) == roomId
-            }
+            beh.targets.removeAll { replaced.contains($0.zoneHref) }
             await saveBehaviorAndPushAll(beh)
             return
         }
 
         let siblings = mirroredButtons(for: button)
+        let prevZones: Set<String> = {
+            let key = "\(button.href)::\(slot.rawValue)"
+            guard let prevRef = userStore.buttonRoomBindings[key]?.first(where: { $0.roomId == roomId }),
+                  let prevRP = roomPresetById[prevRef.presetId] else { return [] }
+            return Set(expandLinkedLightTargets(prevRP.targets).map(\.zoneHref))
+        }()
+        let replaced = prevZones.union(newPresetZones)
+
         for mBtn in siblings {
             let key = "\(mBtn.href)::\(slot.rawValue)"
             var list = userStore.buttonRoomBindings[key] ?? []
@@ -4486,11 +4500,8 @@ final class AppState {
         rebuildIndices()
         saveUserStore()
 
-        let otherRooms = expandLinkedLightTargets(currentDraftTargets).filter { t in
-            guard let z = zoneByHref[t.zoneHref] else { return true }
-            return self.roomId(for: z) != roomId
-        }
-        let merged = compiledTargets(roomBindings: [RoomPresetBinding(roomId: roomId, presetId: presetId)], directTargets: otherRooms)
+        let preserved = expandLinkedLightTargets(currentDraftTargets).filter { !replaced.contains($0.zoneHref) }
+        let merged = compiledTargets(roomBindings: [RoomPresetBinding(roomId: roomId, presetId: presetId)], directTargets: preserved)
         await saveStandalonePreset(button: button, slot: slot, targets: merged)
         statusBanner = "Bound \(room(byId: roomId)?.name ?? "Room") → '\(preset.name)'"
         clearStatusBannerSoon()
@@ -4726,11 +4737,15 @@ final class AppState {
         return beh
     }
 
-    /// One-click magic: creates a Cleaning Scene setting every non-fan, non-sound-machine light in the home to 100%!
+    /// One-click magic: creates a Cleaning Scene setting every indoor light (skipping fans, sound machines & exterior lights) to 100%!
     @discardableResult
     func createCleaningScene(name: String = "Cleaning") -> LightingBehavior {
         var targets: [BehaviorTarget] = []
         for z in zones where !isFanOrUnsafeToPulse(z) {
+            let lower = "\(roomName(for: z)) \(z.name)".lowercased()
+            if lower.contains("balcony") || lower.contains("patio") || lower.contains("terrace") || lower.contains("exterior") || lower.contains("outdoor") {
+                continue
+            }
             if z.isSwitched {
                 targets.append(BehaviorTarget(zoneHref: z.href, kind: .switched, level: 100, switchedOn: true, fadeTime: "0", delayTime: "0"))
             } else {
