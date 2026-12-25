@@ -288,12 +288,18 @@ enum LEAPSyncEngine {
             await withTaskGroup(of: PresetAssignment?.self) { group in
                 for item in chunk {
                     group.addTask {
-                        guard let resp = try? await client.read(item.href, timeout: 6.0),
-                              resp.isSuccess,
-                              let body = resp.body else {
-                            return nil
+                        do {
+                            let resp = try await client.read(item.href, timeout: 6.0)
+                            if resp.isSuccess, let body = resp.body {
+                                return parseAssignment(from: body)
+                            }
+                            if resp.statusCodeInt == 404 {
+                                return nil // Deleted on processor
+                            }
+                            return item // Transient error — preserve cached entry
+                        } catch {
+                            return item // Timeout/transport blip — preserve cached entry
                         }
-                        return parseAssignment(from: body)
                     }
                 }
                 for await updated in group {
@@ -306,43 +312,90 @@ enum LEAPSyncEngine {
         return refreshed
     }
 
-    /// Scan runtime-created assignment IDs (2147483647 downwards) to catch assignments added externally via iOS app.
+    /// Scan runtime-created assignment IDs (2147483647 downwards) to catch assignments added externally
+    /// (e.g., via the Lutron iOS app or LEAP). Scans downward in chunks, skipping already-known IDs,
+    /// and continues past the lowest known/discovered runtime ID until consecutive empty IDs confirm
+    /// the end of the active runtime block.
     static func scanRuntimeAssignments(
         client: LEAPClient,
         existing: [String: [PresetAssignment]],
-        maxScanCount: Int = 260
+        maxScanCount: Int = 1500
     ) async -> [String: [PresetAssignment]] {
         var merged = existing
         var knownHrefs = Set(existing.values.flatMap { $0.map(\.href) })
         let topId = 2_147_483_647
-        let startId = topId - maxScanCount
+        let minId = topId - maxScanCount
 
-        let ids = Array(startId...topId)
-        for offset in stride(from: 0, to: ids.count, by: 25) {
-            let slice = Array(ids[offset..<min(offset + 25, ids.count)])
-            await withTaskGroup(of: PresetAssignment?.self) { group in
-                for id in slice {
-                    let dimHref = "/dimmedlevelassignment/\(id)"
-                    let swHref = "/switchedlevelassignment/\(id)"
-                    if knownHrefs.contains(dimHref) || knownHrefs.contains(swHref) { continue }
-                    group.addTask {
-                        if let r = try? await client.read(dimHref, timeout: 5.0),
-                           r.isSuccess, let body = r.body,
-                           let parsed = parseAssignment(from: body) {
-                            return parsed
+        // Find lowest already-known runtime ID so we never stop early above active runtime assignments
+        var lowestActiveId = topId
+        var knownRuntimeCount = 0
+        for href in knownHrefs {
+            if let last = href.split(separator: "/").last, let id = Int(last),
+               id <= topId && id >= topId - 100_000 {
+                lowestActiveId = min(lowestActiveId, id)
+                knownRuntimeCount += 1
+            }
+        }
+
+        let chunkSize = 25
+        let stopAfterEmpty = knownRuntimeCount == 0 ? 150 : 75
+        var consecutiveEmptyBelowActive = 0
+        var cursor = topId
+
+        while cursor > minId {
+            let chunkLow = max(minId, cursor - chunkSize + 1)
+            let slice = Array((chunkLow...cursor).reversed())
+            cursor = chunkLow - 1
+
+            let toProbe = slice.filter { id in
+                !knownHrefs.contains("/dimmedlevelassignment/\(id)") &&
+                !knownHrefs.contains("/switchedlevelassignment/\(id)")
+            }
+
+            var foundInChunk: [PresetAssignment] = []
+            if !toProbe.isEmpty {
+                await withTaskGroup(of: PresetAssignment?.self) { group in
+                    for id in toProbe {
+                        let dimHref = "/dimmedlevelassignment/\(id)"
+                        let swHref = "/switchedlevelassignment/\(id)"
+                        group.addTask {
+                            if let r = try? await client.read(dimHref, timeout: 5.0),
+                               r.isSuccess, let body = r.body,
+                               let parsed = parseAssignment(from: body) {
+                                return parsed
+                            }
+                            if let r = try? await client.read(swHref, timeout: 5.0),
+                               r.isSuccess, let body = r.body,
+                               let parsed = parseAssignment(from: body) {
+                                return parsed
+                            }
+                            return nil
                         }
-                        if let r = try? await client.read(swHref, timeout: 5.0),
-                           r.isSuccess, let body = r.body,
-                           let parsed = parseAssignment(from: body) {
-                            return parsed
+                    }
+                    for await found in group {
+                        if let found {
+                            foundInChunk.append(found)
                         }
-                        return nil
                     }
                 }
-                for await found in group {
-                    if let found, knownHrefs.insert(found.href).inserted {
-                        merged[found.presetHref, default: []].append(found)
-                    }
+            }
+
+            for found in foundInChunk {
+                if knownHrefs.insert(found.href).inserted {
+                    merged[found.presetHref, default: []].append(found)
+                }
+                if let last = found.href.split(separator: "/").last, let id = Int(last) {
+                    lowestActiveId = min(lowestActiveId, id)
+                }
+            }
+
+            let hadKnownInChunk = toProbe.count < slice.count
+            if chunkLow >= lowestActiveId || !foundInChunk.isEmpty || hadKnownInChunk {
+                consecutiveEmptyBelowActive = 0
+            } else {
+                consecutiveEmptyBelowActive += slice.count
+                if consecutiveEmptyBelowActive >= stopAfterEmpty {
+                    break
                 }
             }
         }

@@ -1869,18 +1869,17 @@ final class AppState {
                 importSeedAssignmentsIfPresent()
             }
 
-            let timestampChanged = previousTimestamp != nil && previousTimestamp != topo.projectModifiedTimestamp
-            if forceAssignmentRefresh || timestampChanged {
+            rebuildIndices()
+            let timestampChanged = previousTimestamp == nil || previousTimestamp != topo.projectModifiedTimestamp
+            let needsDriftVerification = totalDriftCount > 0
+            if forceAssignmentRefresh || timestampChanged || needsDriftVerification {
                 statusBanner = "Verifying button presets…"
                 var updated = await LEAPSyncEngine.refreshKnownAssignments(client: client, knownByPreset: assignmentsByPreset)
-                if timestampChanged || forceAssignmentRefresh {
-                    updated = await LEAPSyncEngine.scanRuntimeAssignments(client: client, existing: updated, maxScanCount: 120)
-                }
+                updated = await LEAPSyncEngine.scanRuntimeAssignments(client: client, existing: updated)
                 self.assignmentsByPreset = updated
                 statusBanner = nil
+                rebuildIndices()
             }
-
-            rebuildIndices()
             if userStore.floorPlanRoomLinks.isEmpty && !areas.isEmpty {
                 _ = autoConnectFloorPlanRooms(silent: true)
             }
