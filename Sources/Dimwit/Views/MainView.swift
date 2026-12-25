@@ -34,17 +34,15 @@ struct MainView: View {
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                HStack(spacing: 7) {
+                HStack(spacing: 6) {
                     Circle()
                         .fill(statusDotColor)
-                        .frame(width: 8, height: 8)
+                        .frame(width: 7.5, height: 7.5)
                     Text(appState.connectionState.label)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color.white.opacity(0.06), in: Capsule())
+                .padding(.horizontal, 6)
             }
 
             ToolbarItem(placement: .principal) {

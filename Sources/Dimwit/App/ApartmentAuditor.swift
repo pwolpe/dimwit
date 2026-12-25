@@ -88,16 +88,24 @@ enum ApartmentAuditor {
 
         // 2. Incomplete "Away" / "All Off" / "Goodnight" buttons
         //    - For Away / All Off: check all non-fan zones across the whole home.
-        //    - For Goodnight: only flag missing lights INSIDE rooms Goodnight already turns off
-        //      (so intentionally untouched bedrooms/wings never cause false alarms!).
+        //    - For Goodnight: only flag missing lights INSIDE rooms where Goodnight already turns off a light
+        //      (ignoring fan-only safety sweeps and occupancy-sensor rooms that auto-off themselves!).
+        //    - Deduplicate across Linked Keypad Twin groups so twin keypads don't repeat the same finding.
         let nonFanZones = appState.zones.filter { !appState.isFanOrUnsafeToPulse($0) }
         let nonFanSet = Set(nonFanZones.map(\.href))
+        let sensorRoomIds = Set(appState.keypads.filter(\.isOccupancySensor).map { appState.roomId(for: $0) })
+        var seenMirrorButtonKeys = Set<String>()
         for kp in appState.primaryKeypads {
+            let mg = appState.mirrorGroup(for: kp.href)
             for btn in kp.programmedButtons {
                 let label = btn.displayLabel.lowercased()
                 let isAwayOrAllOff = label.contains("away") || label.contains("all off")
                 let isGoodnight = label.contains("goodnight")
                 guard (isAwayOrAllOff || isGoodnight), let pHref = btn.primaryPresetHref else { continue }
+                if let mg {
+                    let dedupKey = "\(mg.id.uuidString)::\(btn.buttonNumber)"
+                    guard seenMirrorButtonKeys.insert(dedupKey).inserted else { continue }
+                }
                 let assigns = appState.assignmentsByPreset[pHref] ?? []
                 let offAssigns = assigns.filter { a in
                     (a.kind == .dimmed && (a.level ?? 0) == 0) || (a.kind == .switched && !(a.switchedOn ?? false))
@@ -107,10 +115,12 @@ enum ApartmentAuditor {
 
                 let candidatePool: Set<String>
                 if isGoodnight && !isAwayOrAllOff {
-                    let touchedRooms = Set(offAssigns.compactMap { a in
-                        appState.zoneByHref[a.zoneHref].map { appState.roomId(for: $0) }
-                    })
-                    candidatePool = Set(nonFanZones.filter { touchedRooms.contains(appState.roomId(for: $0)) }.map(\.href))
+                    // Only consider rooms where Goodnight turns off an actual light (not just an exhaust fan sweep)
+                    let lightTouchedRooms = Set(offAssigns.compactMap { a -> String? in
+                        guard let z = appState.zoneByHref[a.zoneHref], !appState.isFanOrUnsafeToPulse(z) else { return nil }
+                        return appState.roomId(for: z)
+                    }).subtracting(sensorRoomIds)
+                    candidatePool = Set(nonFanZones.filter { lightTouchedRooms.contains(appState.roomId(for: $0)) }.map(\.href))
                 } else {
                     candidatePool = nonFanSet
                 }
@@ -119,13 +129,14 @@ enum ApartmentAuditor {
                     (appState.zoneByHref[a]?.displayName ?? a) < (appState.zoneByHref[b]?.displayName ?? b)
                 }
                 if !missing.isEmpty && missing.count <= 15 {
+                    let ownerName = mg?.name ?? appState.displayName(for: kp)
                     let names = missing.prefix(4).compactMap { appState.zoneByHref[$0]?.displayName }.joined(separator: ", ")
                     let more = missing.count > 4 ? " +\(missing.count - 4) more" : ""
                     findings.append(AuditFinding(
                         id: "incomplete-off::\(btn.href)",
                         severity: .warning,
-                        title: "\(appState.displayName(for: kp)) · \(btn.displayLabel) misses \(missing.count) light\(missing.count == 1 ? "" : "s")",
-                        detail: "Turns off \(offAssigns.count) lights, but leaves out: \(names)\(more).",
+                        title: "\(ownerName) · \(btn.displayLabel) misses \(missing.count) light\(missing.count == 1 ? "" : "s")",
+                        detail: "Turns off \(offAssigns.count) loads, but leaves out: \(names)\(more).",
                         actionLabel: "Add All as Off",
                         action: .addMissingOffLights(buttonHref: btn.href, slot: .primary, zoneHrefs: missing)
                     ))
