@@ -1132,7 +1132,22 @@ final class AppState {
               areKeypadsCompatible(kpA, kpB) else { return }
 
         let existingGroup = mirrorGroup(for: sourceHref) ?? mirrorGroup(for: targetHref)
-        let suggestedName = existingGroup?.name ?? "\(roomName(for: kpA)) & \(roomName(for: kpB)) Twins"
+        let roomA = roomName(for: kpA)
+        let roomB = roomName(for: kpB)
+        let defaultName: String
+        if roomA.caseInsensitiveCompare(roomB) == .orderedSame {
+            let baseA = displayName(for: kpA)
+                .replacingOccurrences(of: #"\s*\((North|South|East|West|Left|Right|1|2)\)\s*$"#, with: "", options: [.regularExpression, .caseInsensitive])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !baseA.isEmpty && baseA.caseInsensitiveCompare(roomA) != .orderedSame {
+                defaultName = baseA.hasSuffix("s") ? baseA : "\(baseA)s"
+            } else {
+                defaultName = "\(roomA) Twins"
+            }
+        } else {
+            defaultName = "\(roomA) & \(roomB) Twins"
+        }
+        let suggestedName = existingGroup?.name ?? defaultName
         let diffs = computeMirrorDiffs(keypadA: kpA, keypadB: kpB)
 
         pendingMirrorLink = PendingMirrorLink(
