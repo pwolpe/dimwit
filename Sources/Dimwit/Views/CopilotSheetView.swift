@@ -80,7 +80,8 @@ struct CopilotSheetView: View {
     // MARK: - Tab 1: Instant Smart Audit (Zero API Key Needed!)
 
     private var auditTabView: some View {
-        VStack(spacing: 0) {
+        let dismissedCount = appState.userStore.dismissedAuditIds.count
+        return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 let warnCount = findings.filter { $0.severity == .warning }.count
                 let sugCount = findings.filter { $0.severity == .suggestion }.count
@@ -94,6 +95,16 @@ struct CopilotSheetView: View {
                     .foregroundStyle(sugCount > 0 ? Color.cyan : Color.secondary)
 
                 Spacer()
+
+                if dismissedCount > 0 {
+                    Button("Restore \(dismissedCount) Dismissed") {
+                        appState.restoreDismissedAuditFindings()
+                        findings = ApartmentAuditor.run(on: appState)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                }
 
                 Button {
                     appState.autoConnectFloorPlanRooms()
@@ -127,9 +138,18 @@ struct CopilotSheetView: View {
                         .foregroundStyle(.green)
                     Text("Home Looks Super Clean!")
                         .font(.headline)
-                    Text("No mismatched linked lights, incomplete Away buttons, or obvious issues found.")
+                    Text("No mismatched linked lights, low-end trim violations, or obvious issues found.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if dismissedCount > 0 {
+                        Button("Show \(dismissedCount) dismissed suggestion\(dismissedCount == 1 ? "" : "s")") {
+                            appState.restoreDismissedAuditFindings()
+                            findings = ApartmentAuditor.run(on: appState)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .padding(.top, 4)
+                    }
                     Spacer()
                 }
             } else {
@@ -158,6 +178,19 @@ struct CopilotSheetView: View {
                                 .buttonStyle(.borderedProminent)
                                 .tint(f.severity.color)
                                 .controlSize(.small)
+
+                                Button {
+                                    appState.dismissAuditFinding(f.id)
+                                    findings = ApartmentAuditor.run(on: appState)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 22, height: 22)
+                                        .background(Color.white.opacity(0.06), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("Dismiss this suggestion")
                             }
                             .padding(11)
                             .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))

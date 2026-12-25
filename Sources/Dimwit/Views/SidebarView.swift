@@ -484,29 +484,40 @@ struct SidebarView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
 
-            List {
-                ForEach(rooms) { room in
-                    SidebarRoomRow(room: room)
-                }
-                if !hiddenAreas.isEmpty {
-                    Section("Hidden Rooms") {
-                        ForEach(hiddenAreas) { area in
-                            HStack {
-                                Text(area.name)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Button("Restore") {
-                                    appState.restoreHiddenArea(area.href)
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(rooms) { room in
+                        SidebarRoomRow(room: room)
+                    }
+                    if !hiddenAreas.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("HIDDEN ROOMS")
+                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                .tracking(0.8)
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 8)
+                                .padding(.top, 10)
+                            ForEach(hiddenAreas) { area in
+                                HStack {
+                                    Text(area.name)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("Restore") {
+                                        appState.restoreHiddenArea(area.href)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.mini)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
                             }
                         }
                     }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
             }
-            .listStyle(.sidebar)
         }
     }
 
@@ -1109,10 +1120,16 @@ private struct SidebarRoomRow: View {
                 }
             }
         }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            isSelected
+                ? Color.accentColor.opacity(0.22)
+                : (isHovered ? Color.white.opacity(0.055) : Color.clear),
+            in: RoundedRectangle(cornerRadius: 7)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 7))
         .onHover { isHovered = $0 }
-        .listRowBackground(isSelected ? Color.accentColor.opacity(0.22) : Color.clear)
         .onTapGesture {
             if !isEditing {
                 appState.focusRoom(room.id)

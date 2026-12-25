@@ -414,6 +414,12 @@ struct ConnectionsMapView: View {
                                 .font(.caption.weight(isSelectedBtn ? .semibold : .medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
+                            if btn.isToggle {
+                                Image(systemName: "arrow.2.squarepath")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(.orange)
+                                    .help("Toggle button (requires Lutron Designer to convert to Scene)")
+                            }
                             Spacer()
                             if let beh {
                                 Circle()

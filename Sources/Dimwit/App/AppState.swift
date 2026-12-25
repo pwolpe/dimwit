@@ -103,6 +103,13 @@ struct BlueprintSnapResult: Equatable {
     let badge: String?
 }
 
+struct PendingButtonLinkPicker: Identifiable {
+    let id = UUID()
+    let keypadHref: String
+    let buttonHref: String
+    let slot: PresetSlot
+}
+
 struct LiveActivityEvent: Identifiable, Equatable {
     enum Kind: Equatable {
         case keypadPress(deviceHref: String, buttonHref: String, buttonLabel: String)
@@ -282,6 +289,7 @@ final class AppState {
     var lightLinkPickSourceHref: String?   // when non-nil, compatible lights pulse warm gold on Floor Plan!
     var pendingMirrorLink: PendingMirrorLink?
     var pendingButtonLink: PendingButtonLink?
+    var pendingButtonLinkPicker: PendingButtonLinkPicker?
     var pendingLinkedLightAudit: PendingLinkedLightAudit?
     var lightboxRequest: LightboxRequest?
     var locateSession: ActiveLocateSession?
@@ -1076,11 +1084,26 @@ final class AppState {
     }
 
     /// Execute the confirmed mirror link, copying ALL buttons (lights, fades, engravings, & Scene links) from master -> follower(s).
+    func dismissAuditFinding(_ findingId: String) {
+        if !userStore.dismissedAuditIds.contains(findingId) {
+            userStore.dismissedAuditIds.append(findingId)
+            saveUserStore()
+        }
+        auditWarningCount = ApartmentAuditor.run(on: self).filter { $0.severity == .warning }.count
+    }
+
+    func restoreDismissedAuditFindings() {
+        userStore.dismissedAuditIds.removeAll()
+        saveUserStore()
+        auditWarningCount = ApartmentAuditor.run(on: self).filter { $0.severity == .warning }.count
+    }
+
     func confirmMirrorLink(
         masterHref: String,
         followerHref: String,
         existingGroupId: UUID?,
-        groupName: String
+        groupName: String,
+        buttonWinners: [Int: String]? = nil
     ) async {
         pendingMirrorLink = nil
         guard let master = keypadByHref[masterHref],
@@ -1115,11 +1138,70 @@ final class AppState {
             groupId = newGroup.id
         }
 
-        // 2. Push master's full programming (all slots + engravings + Scene pointers) to all other twins in the group
+        // 2. If per-button winners were cherry-picked, first copy any B-winning buttons onto master so master holds the merged truth!
+        if let winners = buttonWinners {
+            let followerWins = winners.filter { $0.value == followerHref }.map(\.key)
+            if !followerWins.isEmpty {
+                await syncSelectedButtons(from: follower, to: master, buttonNumbers: Set(followerWins))
+            }
+        }
+
+        // 3. Push master's full programming (all slots + engravings + Scene pointers) to all other twins in the group
+        let refreshedMaster = keypadByHref[masterHref] ?? master
         let groupMembers = userStore.mirrorGroups.first(where: { $0.id == groupId })?.keypadHrefs ?? [masterHref, followerHref]
         let followers = groupMembers.filter { $0 != masterHref }.compactMap { keypadByHref[$0] }
-        await syncKeypadTwinHardware(from: master, to: followers, groupId: groupId)
-        _ = follower
+        await syncKeypadTwinHardware(from: refreshedMaster, to: followers, groupId: groupId)
+    }
+
+    private func syncSelectedButtons(
+        from source: LutronKeypadDevice,
+        to target: LutronKeypadDevice,
+        buttonNumbers: Set<Int>
+    ) async {
+        guard let client = leapClient else { return }
+        let targetBtns = Dictionary(uniqueKeysWithValues: target.buttons.map { ($0.buttonNumber, $0) })
+        for sBtn in source.programmedButtons where buttonNumbers.contains(sBtn.buttonNumber) {
+            guard let tBtn = targetBtns[sBtn.buttonNumber] else { continue }
+            if tBtn.engraving != sBtn.engraving {
+                try? await LEAPSyncEngine.updateButtonEngraving(client: client, button: tBtn, newText: sBtn.engraving)
+                updateLocalButtonEngraving(deviceHref: target.href, buttonHref: tBtn.href, text: sBtn.engraving)
+            }
+            for slot in [PresetSlot.primary, PresetSlot.secondary] {
+                let tKey = "\(tBtn.href)::\(slot.rawValue)"
+                userStore.pointers.removeAll { $0.id == tKey }
+                if let sPtr = pointer(for: sBtn.href, slot: slot) {
+                    userStore.pointers.append(ButtonPointer(
+                        buttonHref: tBtn.href,
+                        slot: slot,
+                        behaviorId: sPtr.behaviorId,
+                        lastSyncedAt: Date(),
+                        overrides: sPtr.overrides,
+                        excludedZoneHrefs: sPtr.excludedZoneHrefs
+                    ))
+                }
+                guard let sPreset = presetHref(for: sBtn, slot: slot),
+                      let tPreset = presetHref(for: tBtn, slot: slot) else { continue }
+                let sAssigns = assignmentsByPreset[sPreset] ?? []
+                let desired = sAssigns.map { a in
+                    BehaviorTarget(
+                        zoneHref: a.zoneHref,
+                        kind: a.kind,
+                        level: a.level ?? 0,
+                        switchedOn: a.switchedOn ?? false,
+                        fadeTime: a.fadeTime,
+                        delayTime: a.delayTime
+                    )
+                }
+                if let synced = try? await LEAPSyncEngine.syncPreset(
+                    client: client,
+                    presetHref: tPreset,
+                    desiredTargets: desired,
+                    currentAssignments: assignmentsByPreset[tPreset] ?? []
+                ) {
+                    assignmentsByPreset[tPreset] = synced
+                }
+            }
+        }
     }
 
     func syncKeypadTwinHardware(
@@ -1161,7 +1243,9 @@ final class AppState {
                                 buttonHref: fBtn.href,
                                 slot: slot,
                                 behaviorId: mPtr.behaviorId,
-                                lastSyncedAt: Date()
+                                lastSyncedAt: Date(),
+                                overrides: mPtr.overrides,
+                                excludedZoneHrefs: mPtr.excludedZoneHrefs
                             ))
                         } else {
                             let fKey = "\(fBtn.href)::\(slot.rawValue)"

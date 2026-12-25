@@ -45,8 +45,9 @@ struct AuditFinding: Identifiable {
 /// presets, and engravings to catch real Lutron Designer bugs and suggest helpful Links.
 @MainActor
 enum ApartmentAuditor {
-    static func run(on appState: AppState) -> [AuditFinding] {
+    static func run(on appState: AppState, includeDismissed: Bool = false) -> [AuditFinding] {
         var findings: [AuditFinding] = []
+        let dismissed = Set(appState.userStore.dismissedAuditIds)
 
         // 1. Linked lights with mismatched keypad buttons
         for grp in appState.userStore.linkedLightGroups {
@@ -86,20 +87,35 @@ enum ApartmentAuditor {
         }
 
         // 2. Incomplete "Away" / "All Off" / "Goodnight" buttons
+        //    - For Away / All Off: check all non-fan zones across the whole home.
+        //    - For Goodnight: only flag missing lights INSIDE rooms Goodnight already turns off
+        //      (so intentionally untouched bedrooms/wings never cause false alarms!).
         let nonFanZones = appState.zones.filter { !appState.isFanOrUnsafeToPulse($0) }
         let nonFanSet = Set(nonFanZones.map(\.href))
         for kp in appState.primaryKeypads {
             for btn in kp.programmedButtons {
                 let label = btn.displayLabel.lowercased()
-                let isWholeHomeOff = label.contains("away") || label.contains("all off") || label.contains("goodnight")
-                guard isWholeHomeOff, let pHref = btn.primaryPresetHref else { continue }
+                let isAwayOrAllOff = label.contains("away") || label.contains("all off")
+                let isGoodnight = label.contains("goodnight")
+                guard (isAwayOrAllOff || isGoodnight), let pHref = btn.primaryPresetHref else { continue }
                 let assigns = appState.assignmentsByPreset[pHref] ?? []
-                let offCount = assigns.filter { a in
+                let offAssigns = assigns.filter { a in
                     (a.kind == .dimmed && (a.level ?? 0) == 0) || (a.kind == .switched && !(a.switchedOn ?? false))
-                }.count
-                guard offCount >= 10 else { continue }
+                }
+                guard offAssigns.count >= 10 else { continue }
                 let covered = Set(assigns.map(\.zoneHref))
-                let missing = nonFanSet.subtracting(covered).sorted { a, b in
+
+                let candidatePool: Set<String>
+                if isGoodnight && !isAwayOrAllOff {
+                    let touchedRooms = Set(offAssigns.compactMap { a in
+                        appState.zoneByHref[a.zoneHref].map { appState.roomId(for: $0) }
+                    })
+                    candidatePool = Set(nonFanZones.filter { touchedRooms.contains(appState.roomId(for: $0)) }.map(\.href))
+                } else {
+                    candidatePool = nonFanSet
+                }
+
+                let missing = candidatePool.subtracting(covered).sorted { a, b in
                     (appState.zoneByHref[a]?.displayName ?? a) < (appState.zoneByHref[b]?.displayName ?? b)
                 }
                 if !missing.isEmpty && missing.count <= 15 {
@@ -109,7 +125,7 @@ enum ApartmentAuditor {
                         id: "incomplete-off::\(btn.href)",
                         severity: .warning,
                         title: "\(appState.displayName(for: kp)) · \(btn.displayLabel) misses \(missing.count) light\(missing.count == 1 ? "" : "s")",
-                        detail: "Turns off \(offCount) lights, but leaves out: \(names)\(more).",
+                        detail: "Turns off \(offAssigns.count) lights, but leaves out: \(names)\(more).",
                         actionLabel: "Add All as Off",
                         action: .addMissingOffLights(buttonHref: btn.href, slot: .primary, zoneHrefs: missing)
                     ))
@@ -145,7 +161,8 @@ enum ApartmentAuditor {
             }
         }
 
-        // 4. Nearly-identical unlinked Keypads (compatible layout + >= 70% overlapping light sets!)
+        // 4. Nearly-identical unlinked Keypads: compare BUTTON-BY-BUTTON (matching button numbers!)
+        //    so a bedroom keypad that happens to share ONE "Morning" button with a living room keypad never false-positives.
         let kps = appState.primaryKeypads
         var kpPairsSeen = Set<String>()
         for i in 0..<kps.count {
@@ -159,18 +176,27 @@ enum ApartmentAuditor {
                 let pairKey = [kpA.href, kpB.href].sorted().joined(separator: "::")
                 guard kpPairsSeen.insert(pairKey).inserted else { continue }
 
-                let zonesA = keypadZoneSet(kpA, appState: appState)
-                let zonesB = keypadZoneSet(kpB, appState: appState)
-                let unionCount = zonesA.union(zonesB).count
-                guard unionCount >= 3 else { continue }
-                let overlap = Double(zonesA.intersection(zonesB).count) / Double(unionCount)
-                if overlap >= 0.70 {
-                    let pct = Int((overlap * 100).rounded())
+                let btnsA = Dictionary(uniqueKeysWithValues: kpA.programmedButtons.map { ($0.buttonNumber, $0) })
+                let btnsB = Dictionary(uniqueKeysWithValues: kpB.programmedButtons.map { ($0.buttonNumber, $0) })
+                let allNums = Set(btnsA.keys).union(btnsB.keys)
+                guard allNums.count >= 2 else { continue }
+
+                var matchingButtons = 0
+                for num in allNums {
+                    let zA = Set((btnsA[num]?.primaryPresetHref.flatMap { appState.assignmentsByPreset[$0] } ?? []).map(\.zoneHref))
+                    let zB = Set((btnsB[num]?.primaryPresetHref.flatMap { appState.assignmentsByPreset[$0] } ?? []).map(\.zoneHref))
+                    let union = zA.union(zB).count
+                    if union > 0 && Double(zA.intersection(zB).count) / Double(union) >= 0.50 {
+                        matchingButtons += 1
+                    }
+                }
+                let matchRatio = Double(matchingButtons) / Double(allNums.count)
+                if matchRatio >= 0.60 {
                     findings.append(AuditFinding(
                         id: "suggest-kp-link::\(pairKey)",
                         severity: .suggestion,
                         title: "Link '\(appState.displayName(for: kpA))' & '\(appState.displayName(for: kpB))'?",
-                        detail: "Same keypad model with \(pct)% overlapping lights across their buttons.",
+                        detail: "Same keypad layout with \(matchingButtons) of \(allNums.count) buttons controlling the same lights.",
                         actionLabel: "Compare & Link…",
                         action: .linkKeypads(keypadA: kpA.href, keypadB: kpB.href)
                     ))
@@ -212,18 +238,9 @@ enum ApartmentAuditor {
             }
         }
 
-        return findings
-    }
-
-    private static func keypadZoneSet(_ kp: LutronKeypadDevice, appState: AppState) -> Set<String> {
-        var set = Set<String>()
-        for btn in kp.programmedButtons {
-            if let pHref = btn.primaryPresetHref {
-                for a in appState.assignmentsByPreset[pHref] ?? [] {
-                    set.insert(a.zoneHref)
-                }
-            }
+        if includeDismissed {
+            return findings
         }
-        return set
+        return findings.filter { !dismissed.contains($0.id) }
     }
 }

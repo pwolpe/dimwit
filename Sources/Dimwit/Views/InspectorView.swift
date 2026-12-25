@@ -2309,17 +2309,9 @@ private struct SelectedButtonDirectEditor: View {
                                 .help("Pulse lights controlled by this button & restore automatically")
                             }
 
-                            // Toggle Primary / Secondary slot picker (when applicable)
-                            if button.isToggle && button.secondaryPresetHref != nil {
-                                Picker("Slot", selection: Binding(
-                                    get: { appState.selectedSlot },
-                                    set: { appState.selectedSlot = $0 }
-                                )) {
-                                    Text("On").tag(PresetSlot.primary)
-                                    Text("Off").tag(PresetSlot.secondary)
-                                }
-                                .pickerStyle(.segmented)
-                                .controlSize(.small)
+                            // Toggle button callout & Primary / Secondary slot picker (when applicable)
+                            if button.isToggle {
+                                toggleButtonNotice
                             }
 
                             // Link Button control
@@ -2406,6 +2398,10 @@ private struct SelectedButtonDirectEditor: View {
                             .controlSize(.mini)
                             .help("Locate which lights this button controls")
                         }
+                    }
+
+                    if button.isToggle {
+                        toggleButtonNotice
                     }
 
                     compactLinkControl(linkedPeers: linkedPeers)
@@ -2751,6 +2747,40 @@ private struct SelectedButtonDirectEditor: View {
     }
 
     @ViewBuilder
+    private var toggleButtonNotice: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Label("Toggle", systemImage: "arrow.2.squarepath")
+                    .font(.system(size: 10, weight: .bold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.orange.opacity(0.18), in: Capsule())
+                    .foregroundStyle(.orange)
+
+                if button.secondaryPresetHref != nil {
+                    Picker("Slot", selection: Binding(
+                        get: { appState.selectedSlot },
+                        set: { appState.selectedSlot = $0 }
+                    )) {
+                        Text("On").tag(PresetSlot.primary)
+                        Text("Off").tag(PresetSlot.secondary)
+                    }
+                    .pickerStyle(.segmented)
+                    .controlSize(.mini)
+                }
+            }
+            Text("Pressing twice toggles off. Converting Toggle → Scene requires Lutron Designer.")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.orange.opacity(0.24), lineWidth: 1))
+    }
+
+    @ViewBuilder
     private func compactLinkControl(
         linkedPeers: [(pointer: ButtonPointer, button: LutronButton, keypad: LutronKeypadDevice)]
     ) -> some View {
@@ -2762,16 +2792,12 @@ private struct SelectedButtonDirectEditor: View {
         }
 
         if !otherKeypads.isEmpty {
-            Menu {
-                ForEach(otherKeypads) { okp in
-                    Menu("\(appState.roomName(for: okp)) · \(appState.displayName(for: okp))") {
-                        ForEach(okp.programmedButtons) { obtn in
-                            Button("#\(obtn.buttonNumber) \(obtn.displayLabel)") {
-                                appState.requestDirectButtonToButtonLink(button: button, slot: activeSlot, peerButton: obtn)
-                            }
-                        }
-                    }
-                }
+            Button {
+                appState.pendingButtonLinkPicker = PendingButtonLinkPicker(
+                    keypadHref: keypad.href,
+                    buttonHref: button.href,
+                    slot: activeSlot
+                )
             } label: {
                 Label(
                     linkedPeers.isEmpty ? "Link Button…" : "Link Another…",
@@ -2780,7 +2806,9 @@ private struct SelectedButtonDirectEditor: View {
                 .font(.caption.weight(.medium))
                 .frame(maxWidth: .infinity)
             }
+            .buttonStyle(.bordered)
             .controlSize(.regular)
+            .help("Link this button with another keypad button so they always stay in sync")
         }
     }
 
@@ -3060,20 +3088,17 @@ private struct SelectedButtonDirectEditor: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Menu {
-                    ForEach(otherKeypads) { okp in
-                        Menu("\(appState.roomName(for: okp)) · \(appState.displayName(for: okp))") {
-                            ForEach(okp.programmedButtons) { obtn in
-                                Button("#\(obtn.buttonNumber) \(obtn.displayLabel)") {
-                                    appState.requestDirectButtonToButtonLink(button: button, slot: activeSlot, peerButton: obtn)
-                                }
-                            }
-                        }
-                    }
+                Button {
+                    appState.pendingButtonLinkPicker = PendingButtonLinkPicker(
+                        keypadHref: keypad.href,
+                        buttonHref: button.href,
+                        slot: activeSlot
+                    )
                 } label: {
                     Label("Link Button…", systemImage: "link.badge.plus")
                         .font(.caption2.weight(.medium))
                 }
+                .buttonStyle(.bordered)
                 .controlSize(.mini)
             }
             .padding(.horizontal, 8)
