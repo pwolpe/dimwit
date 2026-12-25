@@ -154,10 +154,21 @@ struct MainView: View {
                 }
 
                 if let err = appState.lastError {
-                    Text(err)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .lineLimit(1)
+                    Button {
+                        appState.lastError = nil
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(err)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .lineLimit(1)
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.red.opacity(0.7))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help("Click to dismiss error")
                 }
 
                 Button {

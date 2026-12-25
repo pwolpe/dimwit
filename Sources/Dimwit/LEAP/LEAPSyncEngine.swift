@@ -109,68 +109,72 @@ enum LEAPSyncEngine {
         var seenDevs = Set<String>()
         let uniqueDevs = stationDevices.filter { seenDevs.insert($0.deviceHref).inserted }
 
-        // Fetch device details + expanded button groups concurrently
+        // Fetch device details + expanded button groups in polite chunks so we never flood the RA3 processor
         var keypads: [LutronKeypadDevice] = []
         var pmHrefs = Set<String>()
         var rawButtonsByDevice: [String: [(href: String, num: Int, name: String, eng: String, pmHref: String?, pmType: String?, ledHref: String?)]] = [:]
 
-        try await withThrowingTaskGroup(of: (LutronKeypadDevice, [(String, Int, String, String, String?, String?, String?)], [String]).self) { group in
-            for item in uniqueDevs {
-                group.addTask {
-                    async let dResp = client.read(item.deviceHref)
-                    async let bgResp = client.read("\(item.deviceHref)/buttongroup/expanded")
-                    let (dr, bgr) = try await (dResp, bgResp)
+        let devChunkSize = 15
+        for start in stride(from: 0, to: uniqueDevs.count, by: devChunkSize) {
+            let chunk = Array(uniqueDevs[start..<min(start + devChunkSize, uniqueDevs.count)])
+            try await withThrowingTaskGroup(of: (LutronKeypadDevice, [(String, Int, String, String, String?, String?, String?)], [String]).self) { group in
+                for item in chunk {
+                    group.addTask {
+                        let firstResp = try? await client.read(item.deviceHref, timeout: 10.0)
+                        let dr = if let firstResp { firstResp } else { try await client.read(item.deviceHref, timeout: 12.0) }
+                        let bgr = try? await client.read("\(item.deviceHref)/buttongroup/expanded", timeout: 10.0)
 
-                    let dev = dr.body?["Device"] as? [String: Any] ?? [:]
-                    let dname = dev["Name"] as? String ?? item.deviceHref
-                    let dtype = dev["DeviceType"] as? String ?? item.fallbackType
-                    let model = dev["ModelNumber"] as? String
-                    let serial = dev["SerialNumber"] as? Int
-                    let localZones = (dev["LocalZones"] as? [[String: Any]] ?? []).compactMap { $0["href"] as? String }
+                        let dev = dr.body?["Device"] as? [String: Any] ?? [:]
+                        let dname = dev["Name"] as? String ?? item.deviceHref
+                        let dtype = dev["DeviceType"] as? String ?? item.fallbackType
+                        let model = dev["ModelNumber"] as? String
+                        let serial = dev["SerialNumber"] as? Int
+                        let localZones = (dev["LocalZones"] as? [[String: Any]] ?? []).compactMap { $0["href"] as? String }
 
-                    var rawBtns: [(String, Int, String, String, String?, String?, String?)] = []
-                    var pms: [String] = []
-                    if let bgs = bgr.body?["ButtonGroupsExpanded"] as? [[String: Any]] {
-                        for bg in bgs {
-                            if let btns = bg["Buttons"] as? [[String: Any]] {
-                                for b in btns {
-                                    guard let bhref = b["href"] as? String else { continue }
-                                    let bnum = b["ButtonNumber"] as? Int ?? 0
-                                    let bname = b["Name"] as? String ?? "Button \(bnum)"
-                                    let eng = (b["Engraving"] as? [String: Any])?["Text"] as? String ?? ""
-                                    let pm = b["ProgrammingModel"] as? [String: Any]
-                                    let pmHref = pm?["href"] as? String
-                                    let pmType = pm?["ProgrammingModelType"] as? String
-                                    let ledHref = (b["AssociatedLED"] as? [String: Any])?["href"] as? String
-                                    if let pmHref { pms.append(pmHref) }
-                                    rawBtns.append((bhref, bnum, bname, eng, pmHref, pmType, ledHref))
+                        var rawBtns: [(String, Int, String, String, String?, String?, String?)] = []
+                        var pms: [String] = []
+                        if let bgs = bgr?.body?["ButtonGroupsExpanded"] as? [[String: Any]] {
+                            for bg in bgs {
+                                if let btns = bg["Buttons"] as? [[String: Any]] {
+                                    for b in btns {
+                                        guard let bhref = b["href"] as? String else { continue }
+                                        let bnum = b["ButtonNumber"] as? Int ?? 0
+                                        let bname = b["Name"] as? String ?? "Button \(bnum)"
+                                        let eng = (b["Engraving"] as? [String: Any])?["Text"] as? String ?? ""
+                                        let pm = b["ProgrammingModel"] as? [String: Any]
+                                        let pmHref = pm?["href"] as? String
+                                        let pmType = pm?["ProgrammingModelType"] as? String
+                                        let ledHref = (b["AssociatedLED"] as? [String: Any])?["href"] as? String
+                                        if let pmHref { pms.append(pmHref) }
+                                        rawBtns.append((bhref, bnum, bname, eng, pmHref, pmType, ledHref))
+                                    }
                                 }
                             }
                         }
+
+                        let devStationHref = (dev["AssociatedControlStation"] as? [String: Any])?["href"] as? String ?? item.stationHref
+                        let kp = LutronKeypadDevice(
+                            href: item.deviceHref,
+                            name: dname,
+                            controlStationHref: devStationHref,
+                            stationName: item.stationName,
+                            areaHref: item.areaHref,
+                            areaName: item.areaName,
+                            deviceType: dtype,
+                            modelNumber: model,
+                            serialNumber: serial,
+                            localZoneHrefs: localZones,
+                            buttons: []
+                        )
+                        return (kp, rawBtns, pms)
                     }
-
-                    let devStationHref = (dev["AssociatedControlStation"] as? [String: Any])?["href"] as? String ?? item.stationHref
-                    let kp = LutronKeypadDevice(
-                        href: item.deviceHref,
-                        name: dname,
-                        controlStationHref: devStationHref,
-                        stationName: item.stationName,
-                        areaHref: item.areaHref,
-                        areaName: item.areaName,
-                        deviceType: dtype,
-                        modelNumber: model,
-                        serialNumber: serial,
-                        localZoneHrefs: localZones,
-                        buttons: []
-                    )
-                    return (kp, rawBtns, pms)
                 }
-            }
 
-            for try await (kp, btns, pms) in group {
-                keypads.append(kp)
-                rawButtonsByDevice[kp.href] = btns
-                for p in pms { pmHrefs.insert(p) }
+                for try await (kp, btns, pms) in group {
+                    keypads.append(kp)
+                    rawButtonsByDevice[kp.href] = btns
+                    for p in pms { pmHrefs.insert(p) }
+                }
             }
         }
 

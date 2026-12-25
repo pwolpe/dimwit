@@ -3654,34 +3654,46 @@ private struct RoomInspectorView: View {
         let allFP = appState.apartment.rooms.filter { $0.category != "core" }
         let isZoomedHere = appState.focusedRoomId == room.id
         let canZoomHere = appState.floorPlanBounds(forRoom: room.id) != nil
+        let roomLive = appState.roomLiveAverage(forRoom: room.id)
+        let litLightCount = roomZones.filter {
+            !appState.isFanOrUnsafeToPulse($0) && (appState.zoneLevels[appState.primaryZoneHref(for: $0.href)] ?? 0) > 0
+        }.count
+        let unplacedLightCount = roomZones.filter { appState.combinedFixtures(for: $0.href).isEmpty }.count
 
         ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
-                // 1. Compact Header with Room Rename + Zoom Toggle + Actions Menu
+            VStack(alignment: .leading, spacing: 14) {
+                // 1. Clean Room Header
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 3) {
                         InlineEditableField(
                             value: room.name,
                             placeholder: "Room Name",
-                            badge: room.isNativeRA3 ? "RA3" : "Local",
+                            badge: nil,
                             font: .title2.bold(),
+                            showPencilOnlyOnHover: true,
                             onCommit: { newName in
                                 Task { await appState.renameRoom(id: room.id, to: newName) }
                             }
                         )
                         HStack(spacing: 5) {
-                            let placedCount = roomZones.filter { !appState.combinedFixtures(for: $0.href).isEmpty }.count
-                            Text("\(roomZones.count) light\(roomZones.count == 1 ? "" : "s") · \(placedCount) pinned")
+                            Text("\(roomZones.count) light\(roomZones.count == 1 ? "" : "s")")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
-                            if !linkedFP.isEmpty {
+                            if roomLive.anyOn {
                                 Text("·")
                                     .font(.caption2)
                                     .foregroundStyle(.tertiary)
-                                Text(linkedFP.map(\.name).joined(separator: ", "))
+                                Text("\(litLightCount) on · \(roomLive.avgPercent)%")
+                                    .font(.caption2.weight(.medium).monospacedDigit())
+                                    .foregroundStyle(.amberAccent)
+                            }
+                            if unplacedLightCount > 0 {
+                                Text("·")
                                     .font(.caption2)
-                                    .foregroundStyle(.cyan.opacity(0.85))
-                                    .lineLimit(1)
+                                    .foregroundStyle(.tertiary)
+                                Text("\(unplacedLightCount) unplaced")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(.cyan)
                             }
                         }
                     }
@@ -3710,6 +3722,24 @@ private struct RoomInspectorView: View {
                     }
 
                     Menu {
+                        if !otherZones.isEmpty {
+                            Menu("Move Light Here") {
+                                ForEach(otherZones) { z in
+                                    Button("\(appState.roomName(for: z)) · \(appState.lightDisplayName(for: z))") {
+                                        appState.moveZone(z.href, toRoom: room.id)
+                                    }
+                                }
+                            }
+                        }
+                        if !otherKeypads.isEmpty {
+                            Menu("Move Control Here") {
+                                ForEach(otherKeypads) { kp in
+                                    Button("\(appState.roomName(for: kp)) · \(appState.displayName(for: kp))") {
+                                        appState.moveKeypad(kp.href, toRoom: room.id)
+                                    }
+                                }
+                            }
+                        }
                         Menu("Floor Plan Area") {
                             ForEach(allFP) { fp in
                                 let isLinked = linkedFP.contains { $0.id == fp.id }
@@ -3749,7 +3779,6 @@ private struct RoomInspectorView: View {
                 }
 
                 // 2. Master Room Lighting Bar (All Off / All On / Dimmer)
-                let roomLive = appState.roomLiveAverage(forRoom: room.id)
                 if !roomZones.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
@@ -3789,25 +3818,12 @@ private struct RoomInspectorView: View {
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1))
                 }
 
-                // 3. Lights — Stay-in-Room Test, Pulse, Rename & Pin Checklist!
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Lights (\(roomZones.count))")
-                            .font(.headline)
-                        Spacer()
-                        Menu {
-                            ForEach(otherZones) { z in
-                                Button("\(appState.roomName(for: z)) · \(appState.lightDisplayName(for: z))") {
-                                    appState.moveZone(z.href, toRoom: room.id)
-                                }
-                            }
-                        } label: {
-                            Label("Add Light", systemImage: "plus")
-                                .font(.caption2)
-                        }
-                        .controlSize(.small)
-                        .disabled(otherZones.isEmpty)
-                    }
+                // 3. Lights
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("LIGHTS (\(roomZones.count))")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(0.9)
+                        .foregroundStyle(.secondary)
 
                     if roomZones.isEmpty {
                         Text("No lights in this room yet.")
@@ -3820,25 +3836,12 @@ private struct RoomInspectorView: View {
                     }
                 }
 
-                // 4. Controls & Wallboxes — Stay-in-Room Locate, Rename & Pin!
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Controls & Wallboxes (\(roomWallboxes.count))")
-                            .font(.headline)
-                        Spacer()
-                        Menu {
-                            ForEach(otherKeypads) { kp in
-                                Button("\(appState.roomName(for: kp)) · \(appState.displayName(for: kp))") {
-                                    appState.moveKeypad(kp.href, toRoom: room.id)
-                                }
-                            }
-                        } label: {
-                            Label("Add Control", systemImage: "plus")
-                                .font(.caption2)
-                        }
-                        .controlSize(.small)
-                        .disabled(otherKeypads.isEmpty)
-                    }
+                // 4. Controls & Wallboxes
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("CONTROLS & WALLBOXES (\(roomWallboxes.count))")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(0.9)
+                        .foregroundStyle(.secondary)
 
                     if roomWallboxes.isEmpty {
                         Text("No switches or keypads assigned to this room.")
@@ -3921,7 +3924,7 @@ private struct RoomLightRow: View {
         }()
 
         VStack(alignment: .leading, spacing: 7) {
-            // Top Line: Toggle Bulb + Inline Rename + Live % + Details Chevron
+            // Top Line: Toggle Bulb + Clean Name (hover pencil) + Hover Pulse + Live % + Chevron
             HStack(spacing: 7) {
                 Button {
                     appState.toggleZone(primaryHref)
@@ -3943,6 +3946,7 @@ private struct RoomLightRow: View {
                         placeholder: "Light Name",
                         badge: nil,
                         font: .callout.weight(.semibold),
+                        showPencilOnlyOnHover: true,
                         onCommit: { newName in
                             appState.renameLinkedLightGroup(grp.id, to: newName)
                         }
@@ -3953,6 +3957,7 @@ private struct RoomLightRow: View {
                         placeholder: "Light Name",
                         badge: nil,
                         font: .callout.weight(.semibold),
+                        showPencilOnlyOnHover: true,
                         onCommit: { newName in
                             Task { await appState.renameZone(zone.href, to: newName) }
                         }
@@ -3961,101 +3966,91 @@ private struct RoomLightRow: View {
 
                 Spacer(minLength: 4)
 
-                Text(zone.isSwitched ? (isOn ? "On" : "Off") : "\(lvl)%")
-                    .font(.caption.bold().monospacedDigit())
-                    .foregroundStyle(isOn ? Color.amberAccent : Color.secondary)
-                    .frame(minWidth: 32, alignment: .trailing)
-
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(isHovered ? Color.primary : Color.secondary.opacity(0.65))
-                    .frame(width: 14)
-            }
-
-            // Bottom Line: Pulse + Pin + Inline Dimmer Slider (all without leaving the room!)
-            HStack(spacing: 6) {
-                if canPulse {
+                if canPulse && (isHovered || isPulsing) {
                     Button {
                         appState.toggleLocateZone(primaryHref)
                     } label: {
-                        Label(isPulsing ? "Stop" : "Pulse", systemImage: isPulsing ? "stop.circle.fill" : "rays")
-                            .font(.caption2.weight(.semibold))
+                        Image(systemName: isPulsing ? "stop.circle.fill" : "rays")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isPulsing ? Color.amberAccent : Color.secondary)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(isPulsing ? .amberAccent : .secondary)
-                    .controlSize(.mini)
+                    .buttonStyle(.plain)
                     .help(isPulsing ? "Stop pulsing & restore light" : "Pulse this light to spot it in the room")
                 }
 
-                if let grp = group {
-                    Menu {
-                        ForEach(grp.zoneHrefs, id: \.self) { mHref in
-                            if let mz = appState.zoneByHref[mHref] {
-                                let count = appState.fixtures(for: mHref).count
-                                Button {
-                                    appState.viewMode = .floorPlan
-                                    appState.placementTarget = .fixture(zoneHref: mHref, kind: .downlight)
-                                } label: {
-                                    Label(
-                                        count == 0 ? "Pin \(mz.name)" : "+ Dot for \(mz.name) (\(count))",
-                                        systemImage: "mappin.and.ellipse"
-                                    )
-                                }
-                            }
-                        }
-                    } label: {
-                        Label(
-                            isPlaced ? "Pinned (\(zFixtures.count))" : "Pin",
-                            systemImage: isPlaced ? "checkmark.circle.fill" : "mappin.and.ellipse"
-                        )
-                        .font(.caption2.weight(.semibold))
-                    }
-                    .controlSize(.mini)
-                    .tint(isPlaced ? .green : .cyan)
-                    .help("Drop each linked light onto the zoomed floor plan")
-                } else {
-                    Button {
-                        appState.viewMode = .floorPlan
-                        if isPinningThis {
-                            appState.placementTarget = nil
-                        } else {
-                            appState.placementTarget = .fixture(zoneHref: primaryHref, kind: .downlight)
-                        }
-                    } label: {
-                        Label(
-                            isPinningThis ? "Click Plan…" : (isPlaced ? "Pinned" : "Pin"),
-                            systemImage: isPinningThis ? "mappin.and.ellipse" : (isPlaced ? "checkmark.circle.fill" : "mappin.and.ellipse")
-                        )
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(isPinningThis ? Color.cyan : (isPlaced ? Color.green : Color.primary))
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(isPinningThis ? .cyan : (isPlaced ? .green : .cyan))
-                    .controlSize(.mini)
-                    .help(isPlaced ? "Click to add another fixture dot on the floor plan" : "Click the zoomed floor plan to place this light")
-                }
-
-                if zone.isDimmed {
-                    TrimAwareSliderTrack(
-                        level: Binding(
-                            get: { appState.zoneLevels[primaryHref] ?? 0 },
-                            set: { raw in
-                                let target = (localTrim != nil)
-                                    ? appState.snapToLowEndTrim(zoneHref: primaryHref, level: raw)
-                                    : raw
-                                appState.setLiveZoneLevel(primaryHref, level: target)
-                            }
-                        ),
-                        lowEndTrim: localTrim,
-                        controlSize: .mini
-                    )
-                } else {
-                    Spacer(minLength: 0)
-                    Button(isOn ? "Turn Off" : "Turn On") {
+                if !zone.isDimmed {
+                    Button(isOn ? "On" : "Off") {
                         appState.toggleZone(primaryHref)
                     }
                     .buttonStyle(.bordered)
+                    .tint(isOn ? .amberAccent : .secondary)
                     .controlSize(.mini)
+                } else {
+                    Text("\(lvl)%")
+                        .font(.caption.bold().monospacedDigit())
+                        .foregroundStyle(isOn ? Color.amberAccent : Color.secondary)
+                        .frame(minWidth: 32, alignment: .trailing)
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isHovered ? Color.primary : Color.secondary.opacity(0.45))
+                    .frame(width: 12)
+            }
+
+            // Bottom Line: Full-width dimmer slider (and ONLY show Place on Map if unplaced!)
+            if zone.isDimmed || !isPlaced || isPinningThis {
+                HStack(spacing: 8) {
+                    if !isPlaced || isPinningThis {
+                        if let grp = group {
+                            Menu {
+                                ForEach(grp.zoneHrefs, id: \.self) { mHref in
+                                    if let mz = appState.zoneByHref[mHref] {
+                                        Button {
+                                            appState.viewMode = .floorPlan
+                                            appState.placementTarget = .fixture(zoneHref: mHref, kind: .downlight)
+                                        } label: {
+                                            Label("Place \(mz.name)", systemImage: "mappin.and.ellipse")
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Label("Place on Map", systemImage: "mappin.and.ellipse")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .controlSize(.mini)
+                            .tint(.cyan)
+                        } else {
+                            Button {
+                                appState.viewMode = .floorPlan
+                                appState.placementTarget = isPinningThis ? nil : .fixture(zoneHref: primaryHref, kind: .downlight)
+                            } label: {
+                                Label(isPinningThis ? "Click Plan…" : "Place on Map", systemImage: "mappin.and.ellipse")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.cyan)
+                            .controlSize(.mini)
+                        }
+                    }
+
+                    if zone.isDimmed {
+                        TrimAwareSliderTrack(
+                            level: Binding(
+                                get: { appState.zoneLevels[primaryHref] ?? 0 },
+                                set: { raw in
+                                    let target = (localTrim != nil)
+                                        ? appState.snapToLowEndTrim(zoneHref: primaryHref, level: raw)
+                                        : raw
+                                    appState.setLiveZoneLevel(primaryHref, level: target)
+                                }
+                            ),
+                            lowEndTrim: localTrim,
+                            controlSize: .mini
+                        )
+                    } else {
+                        Spacer(minLength: 0)
+                    }
                 }
             }
         }
@@ -4156,6 +4151,18 @@ private struct RoomWallboxRow: View {
 
                 Spacer(minLength: 4)
 
+                if canLocate && (isHovered || isFlashing) {
+                    Button {
+                        appState.toggleLocateDevice(lead)
+                    } label: {
+                        Image(systemName: isFlashing ? "stop.circle.fill" : "dot.radiowaves.left.and.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isFlashing ? Color.cyan : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(isFlashing ? "Stop flashing wall LEDs" : "Flash this switch or keypad’s wall LEDs")
+                }
+
                 if isHidden {
                     Text("Hidden")
                         .font(.system(size: 9, weight: .semibold))
@@ -4167,45 +4174,25 @@ private struct RoomWallboxRow: View {
 
                 Image(systemName: "chevron.right")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(isHovered ? Color.primary : Color.secondary.opacity(0.65))
-                    .frame(width: 14)
+                    .foregroundStyle(isHovered ? Color.primary : Color.secondary.opacity(0.45))
+                    .frame(width: 12)
             }
 
-            HStack(spacing: 6) {
-                if canLocate {
+            if !isPlaced || isPinningThis {
+                HStack(spacing: 6) {
                     Button {
-                        appState.toggleLocateDevice(lead)
+                        appState.viewMode = .floorPlan
+                        appState.placementTarget = isPinningThis ? nil : .keypad(lead.href)
                     } label: {
-                        Label(isFlashing ? "Stop" : "Locate", systemImage: isFlashing ? "stop.circle.fill" : "dot.radiowaves.left.and.right")
+                        Label(isPinningThis ? "Click Wall…" : "Place on Map", systemImage: "mappin.and.ellipse")
                             .font(.caption2.weight(.semibold))
                     }
                     .buttonStyle(.bordered)
-                    .tint(isFlashing ? .cyan : .secondary)
+                    .tint(.cyan)
                     .controlSize(.mini)
-                    .help(isFlashing ? "Stop flashing wall LEDs" : "Flash this switch or keypad’s wall LEDs")
+                    .help("Click the zoomed floor plan wall to place this wallbox")
+                    Spacer(minLength: 0)
                 }
-
-                Button {
-                    appState.viewMode = .floorPlan
-                    if isPinningThis {
-                        appState.placementTarget = nil
-                    } else {
-                        appState.placementTarget = .keypad(lead.href)
-                    }
-                } label: {
-                    Label(
-                        isPinningThis ? "Click Wall…" : (isPlaced ? "Pinned" : "Pin"),
-                        systemImage: isPinningThis ? "mappin.and.ellipse" : (isPlaced ? "checkmark.circle.fill" : "mappin.and.ellipse")
-                    )
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(isPinningThis ? Color.cyan : (isPlaced ? Color.green : Color.primary))
-                }
-                .buttonStyle(.bordered)
-                .tint(isPinningThis ? .cyan : (isPlaced ? .green : .cyan))
-                .controlSize(.mini)
-                .help(isPlaced ? "Click to move this wallbox on the floor plan" : "Click the zoomed floor plan wall to place this wallbox")
-
-                Spacer(minLength: 0)
             }
         }
         .padding(.horizontal, 10)
@@ -4230,9 +4217,11 @@ private struct InlineEditableField: View {
     var font: Font = .body
     var foreground: Color = .primary
     var allowEmpty: Bool = false
+    var showPencilOnlyOnHover: Bool = false
     let onCommit: (String) -> Void
 
     @State private var isEditing = false
+    @State private var isHovered = false
     @State private var draft = ""
 
     var body: some View {
@@ -4260,9 +4249,11 @@ private struct InlineEditableField: View {
                     .font(font)
                     .foregroundStyle(value.isEmpty ? Color.secondary.opacity(0.65) : foreground)
                     .lineLimit(2)
-                Image(systemName: "pencil")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                if !showPencilOnlyOnHover || isHovered {
+                    Image(systemName: "pencil")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
                 if let badge {
                     Text(badge)
                         .font(.system(size: 9, weight: .semibold, design: .rounded))
@@ -4273,6 +4264,7 @@ private struct InlineEditableField: View {
                 }
             }
             .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
             .onTapGesture {
                 draft = value
                 isEditing = true
