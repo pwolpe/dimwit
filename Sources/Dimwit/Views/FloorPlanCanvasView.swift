@@ -827,7 +827,7 @@ struct FloorPlanCanvasView: View {
                 } else if appState.placementTarget != nil {
                     appState.placementTarget = nil
                 } else if appState.focusedRoomId != nil {
-                    appState.exitRoomFocus(clearSelection: false)
+                    appState.exitRoomFocus(clearSelection: true)
                 } else {
                     appState.selection = .none
                     appState.selectedButtonHref = nil

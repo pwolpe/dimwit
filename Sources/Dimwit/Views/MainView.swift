@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct MainView: View {
@@ -194,6 +195,15 @@ struct MainView: View {
                 .keyboardShortcut("r", modifiers: .command)
             }
         }
+        .background(
+            // Global Esc shortcut: cleanly returns to the full apartment + Home Quick Controls from anywhere in the window
+            Button("") {
+                handleEscapeKey()
+            }
+            .keyboardShortcut(.escape, modifiers: [])
+            .opacity(0)
+            .frame(width: 0, height: 0)
+        )
         .sheet(item: $state.activeSheet) { sheet in
             switch sheet {
             case .drift:
@@ -215,6 +225,32 @@ struct MainView: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func handleEscapeKey() {
+        // Let modal sheets handle Escape themselves
+        guard appState.activeSheet == nil else { return }
+        // If user is typing inside a TextField, exit editing first without leaving the room
+        if NSApp.keyWindow?.firstResponder is NSTextView {
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            return
+        }
+        if !appState.searchText.isEmpty {
+            appState.searchText = ""
+        } else if appState.photoMapperSession != nil {
+            appState.cancelPhotoMapper()
+        } else if appState.locateSession != nil {
+            appState.stopLocate()
+        } else if appState.lightLinkPickSourceHref != nil {
+            appState.lightLinkPickSourceHref = nil
+        } else if appState.mirrorPickSourceHref != nil {
+            appState.mirrorPickSourceHref = nil
+        } else if appState.placementTarget != nil {
+            appState.placementTarget = nil
+        } else if appState.focusedRoomId != nil || appState.selection != .none {
+            appState.exitRoomFocus(clearSelection: true)
+            appState.hoveredPresetPreviewTargets = nil
+        }
     }
 
     private var statusDotColor: Color {
