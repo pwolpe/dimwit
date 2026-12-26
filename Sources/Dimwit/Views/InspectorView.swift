@@ -1976,14 +1976,21 @@ private struct OccupancySensorEditorView: View {
                         .padding(.vertical, 6)
                 } else {
                     VStack(spacing: 6) {
-                        ForEach(draftTargets.indices, id: \.self) { idx in
-                            let zh = draftTargets[idx].zoneHref
+                        ForEach(draftTargets, id: \.zoneHref) { item in
+                            let zh = item.zoneHref
                             let zObj = appState.zoneByHref[zh]
                             let displayLabel = zObj.map { appState.lightFullDisplayName(for: $0) } ?? zh
                             let isLinked = appState.linkedLightGroup(for: zh) != nil
                             let isPulsingRow = appState.isLocatingZone(zh)
                             DirectLightSliderRow(
-                                target: $draftTargets[idx],
+                                target: Binding(
+                                    get: { draftTargets.first(where: { $0.zoneHref == zh }) ?? item },
+                                    set: { newVal in
+                                        if let i = draftTargets.firstIndex(where: { $0.zoneHref == zh }) {
+                                            draftTargets[i] = newVal
+                                        }
+                                    }
+                                ),
                                 zoneName: displayLabel,
                                 isLinkedLight: isLinked,
                                 isPulsing: isPulsingRow,
