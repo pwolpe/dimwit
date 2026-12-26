@@ -92,39 +92,112 @@ private struct EmptyInspectorView: View {
                     }
                 }
 
-                // 1.5 Instant Whole-Home Scenes Remote (1-click run, live halo glow, hover blast-radius!)
-                if !allScenes.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("SCENES")
+                // 1.5 Pinned Quick Controls (★ Favorites — any Scene, Keypad Button, or Room Preset!)
+                let pinnedItems = appState.userStore.pinnedHomeItems.compactMap { pin -> (pin: HomePin, info: (title: String, subtitle: String, symbol: String, tint: Color, isLive: Bool, targets: [BehaviorTarget]))? in
+                    guard let info = appState.homePinSummary(for: pin) else { return nil }
+                    return (pin, info)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Text("QUICK CONTROLS")
                             .font(.system(size: 10, weight: .bold, design: .rounded))
                             .tracking(0.9)
                             .foregroundStyle(.secondary)
+                        Spacer()
+                        Menu {
+                            if !allScenes.isEmpty {
+                                Section("Scenes") {
+                                    ForEach(allScenes) { scene in
+                                        let pin = HomePin.scene(scene.id)
+                                        let pinned = appState.isPinnedToHome(pin)
+                                        Button {
+                                            appState.toggleHomePin(pin)
+                                        } label: {
+                                            Label(scene.name, systemImage: pinned ? "star.fill" : scene.autoSymbol)
+                                        }
+                                    }
+                                }
+                            }
+                            if !appState.primaryKeypads.isEmpty {
+                                Menu("Keypad Buttons") {
+                                    ForEach(appState.primaryKeypads) { kp in
+                                        if !kp.programmedButtons.isEmpty {
+                                            Menu("\(appState.roomName(for: kp)) · \(appState.displayName(for: kp))") {
+                                                ForEach(kp.programmedButtons) { btn in
+                                                    let pin = HomePin.button(buttonHref: btn.href, slot: .primary)
+                                                    let pinned = appState.isPinnedToHome(pin)
+                                                    Button {
+                                                        appState.toggleHomePin(pin)
+                                                    } label: {
+                                                        Label("#\(btn.buttonNumber) \(btn.displayLabel)", systemImage: pinned ? "star.fill" : "star")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if !appState.userStore.roomPresets.isEmpty {
+                                Menu("Room Presets") {
+                                    ForEach(appState.allRooms.filter { !appState.roomPresets(forRoom: $0.id).isEmpty }) { room in
+                                        Menu(room.name) {
+                                            ForEach(appState.roomPresets(forRoom: room.id)) { rp in
+                                                let pin = HomePin.roomPreset(rp.id)
+                                                let pinned = appState.isPinnedToHome(pin)
+                                                Button {
+                                                    appState.toggleHomePin(pin)
+                                                } label: {
+                                                    Label(rp.name, systemImage: pinned ? "star.fill" : rp.autoSymbol)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            Label("Pin", systemImage: "star")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("Pin any Scene, Keypad Button, or Room Preset to your Home screen")
+                    }
 
+                    if pinnedItems.isEmpty {
+                        Text("Star any **Scene**, **Keypad Button** (like Lounge or Away), or **Room Preset** to keep it one click away here.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.07), lineWidth: 0.8).allowsHitTesting(false))
+                    } else {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
-                            ForEach(allScenes) { scene in
-                                let compiled = appState.compiledTargets(for: scene)
-                                let isLive = appState.isSceneLiveMatch(scene)
-                                let linksCount = appState.linkedButtons(for: scene.id).count
-                                let pillBg: Color = isLive ? scene.swiftColor.opacity(0.20) : Color.white.opacity(0.05)
-                                let pillBorder: Color = isLive ? scene.swiftColor.opacity(0.75) : Color.white.opacity(0.09)
+                            ForEach(pinnedItems, id: \.pin.id) { item in
+                                let info = item.info
+                                let pillBg: Color = info.isLive ? info.tint.opacity(0.20) : Color.white.opacity(0.05)
+                                let pillBorder: Color = info.isLive ? info.tint.opacity(0.75) : Color.white.opacity(0.09)
 
                                 HStack(spacing: 6) {
                                     Button {
-                                        appState.activateScene(scene)
+                                        appState.activateHomePin(item.pin)
                                     } label: {
                                         HStack(spacing: 6) {
-                                            Image(systemName: scene.autoSymbol)
+                                            Image(systemName: info.symbol)
                                                 .font(.caption.weight(.semibold))
-                                                .foregroundStyle(isLive ? scene.swiftColor : scene.swiftColor.opacity(0.85))
+                                                .foregroundStyle(info.isLive ? info.tint : info.tint.opacity(0.85))
                                                 .frame(width: 16)
                                             VStack(alignment: .leading, spacing: 1) {
-                                                Text(scene.name)
+                                                Text(info.title)
                                                     .font(.caption.weight(.semibold))
                                                     .foregroundStyle(.primary)
                                                     .lineLimit(1)
-                                                Text(linksCount == 0 ? "\(compiled.count) lights" : "\(linksCount) linked")
+                                                Text(info.subtitle)
                                                     .font(.system(size: 9))
-                                                    .foregroundStyle(isLive ? scene.swiftColor.opacity(0.95) : Color.secondary)
+                                                    .foregroundStyle(info.isLive ? info.tint.opacity(0.95) : Color.secondary)
                                                     .lineLimit(1)
                                             }
                                             Spacer(minLength: 2)
@@ -132,11 +205,10 @@ private struct EmptyInspectorView: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
-                                    .disabled(compiled.isEmpty)
-                                    .help("Run '\(scene.name)' live right now")
+                                    .help("Run '\(info.title)' live right now")
 
                                     Button {
-                                        appState.selection = .behavior(scene.id)
+                                        appState.inspectHomePin(item.pin)
                                     } label: {
                                         Image(systemName: "pencil")
                                             .font(.system(size: 9, weight: .semibold))
@@ -145,19 +217,37 @@ private struct EmptyInspectorView: View {
                                             .background(Color.white.opacity(0.06), in: Circle())
                                     }
                                     .buttonStyle(.plain)
-                                    .help("Edit '\(scene.name)'")
+                                    .help("Inspect '\(info.title)'")
                                 }
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 7)
                                 .background(pillBg, in: RoundedRectangle(cornerRadius: 9))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 9)
-                                        .stroke(pillBorder, lineWidth: isLive ? 1.3 : 0.8)
+                                        .stroke(pillBorder, lineWidth: info.isLive ? 1.3 : 0.8)
                                         .allowsHitTesting(false)
                                 )
-                                .shadow(color: isLive ? scene.swiftColor.opacity(0.25) : .clear, radius: 6)
+                                .shadow(color: info.isLive ? info.tint.opacity(0.25) : .clear, radius: 6)
+                                .contextMenu {
+                                    Button {
+                                        appState.activateHomePin(item.pin)
+                                    } label: {
+                                        Label("Run Live", systemImage: "play.fill")
+                                    }
+                                    Button {
+                                        appState.inspectHomePin(item.pin)
+                                    } label: {
+                                        Label("Inspect / Edit…", systemImage: "pencil")
+                                    }
+                                    Divider()
+                                    Button {
+                                        appState.toggleHomePin(item.pin)
+                                    } label: {
+                                        Label("Unpin from Home", systemImage: "star.slash")
+                                    }
+                                }
                                 .onHover { hovering in
-                                    appState.hoveredPresetPreviewTargets = hovering ? compiled : nil
+                                    appState.hoveredPresetPreviewTargets = hovering ? info.targets : nil
                                 }
                             }
                         }
@@ -2313,9 +2403,23 @@ private struct SelectedButtonDirectEditor: View {
                             let engStyle = appState.engravingStyle(for: button.href, keypad: keypad)
                             let trimmedEng = button.engraving.trimmingCharacters(in: .whitespacesAndNewlines)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("BUTTON #\(button.buttonNumber)")
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.cyan)
+                                let btnPin = HomePin.button(buttonHref: button.href, slot: activeSlot)
+                                let isBtnPinned = appState.isPinnedToHome(btnPin)
+                                HStack(spacing: 6) {
+                                    Text("BUTTON #\(button.buttonNumber)")
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.cyan)
+                                    Spacer(minLength: 4)
+                                    Button {
+                                        appState.toggleHomePin(btnPin)
+                                    } label: {
+                                        Image(systemName: isBtnPinned ? "star.fill" : "star")
+                                            .font(.caption2)
+                                            .foregroundStyle(isBtnPinned ? Color.amberAccent : Color.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(isBtnPinned ? "Pinned to Home Quick Controls (click to unpin)" : "Pin '\(button.displayLabel)' to Home Quick Controls")
+                                }
 
                                 Button {
                                     showEngravingEditor = true
@@ -3769,6 +3873,8 @@ private struct LinkedButtonsInspectorView: View {
                 // 1. Scene Header + Live Play + Duplicate + Delete
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
+                        let scenePin = HomePin.scene(behavior.id)
+                        let isScenePinned = appState.isPinnedToHome(scenePin)
                         Image(systemName: draft.autoSymbol)
                             .foregroundStyle(draft.swiftColor)
                             .fontWeight(.bold)
@@ -3776,6 +3882,17 @@ private struct LinkedButtonsInspectorView: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
+                        Button {
+                            appState.toggleHomePin(scenePin)
+                        } label: {
+                            Image(systemName: isScenePinned ? "star.fill" : "star")
+                                .font(.caption2)
+                                .foregroundStyle(isScenePinned ? Color.amberAccent : Color.secondary)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help(isScenePinned ? "Pinned to Home Quick Controls (click to unpin)" : "Pin '\(draft.name)' to Home Quick Controls")
+
                         Button {
                             duplicateName = "\(draft.name) Copy"
                             showDuplicateSheet = true

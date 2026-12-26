@@ -338,10 +338,17 @@ struct RoomPresetsSectionView: View {
         )
         .shadow(color: isLive ? Color.amberAccent.opacity(0.28) : .clear, radius: 6)
         .contextMenu {
+            let presetPin = HomePin.roomPreset(preset.id)
+            let isPinned = appState.isPinnedToHome(presetPin)
             Button {
                 appState.activateRoomPreset(preset)
             } label: {
                 Label("Run '\(preset.name)' Live", systemImage: "play.fill")
+            }
+            Button {
+                appState.toggleHomePin(presetPin)
+            } label: {
+                Label(isPinned ? "Unpin from Home" : "Pin to Home", systemImage: isPinned ? "star.slash" : "star")
             }
             Button {
                 withAnimation(.snappy(duration: 0.16)) {

@@ -83,6 +83,21 @@ struct RoomPresetBinding: Codable, Identifiable, Hashable, Sendable {
     var id: String { roomId }
 }
 
+/// An item pinned to the Home Screen Quick Controls strip (a Scene, Keypad Button, or Room Preset).
+enum HomePin: Codable, Identifiable, Hashable, Sendable {
+    case scene(UUID)
+    case button(buttonHref: String, slot: PresetSlot)
+    case roomPreset(UUID)
+
+    var id: String {
+        switch self {
+        case .scene(let id): return "scene::\(id.uuidString)"
+        case .button(let href, let slot): return "btn::\(href)::\(slot.rawValue)"
+        case .roomPreset(let id): return "preset::\(id.uuidString)"
+        }
+    }
+}
+
 /// An OOP-style Shared Lighting Scene ("Class") that 0, 1, or many physical keypad buttons can point to.
 /// Supports 1-level composition: optional RoomPresetBindings + direct zone targets.
 struct LightingBehavior: Codable, Identifiable, Hashable, Sendable {
@@ -512,6 +527,7 @@ struct DimwitUserStore: Codable, Sendable {
     var behaviors: [LightingBehavior] = []
     var roomPresets: [RoomPreset] = []
     var buttonRoomBindings: [String: [RoomPresetBinding]] = [:] // "\(buttonHref)::\(slot.rawValue)" -> room preset bindings
+    var pinnedHomeItems: [HomePin] = []                         // User-pinned Scenes, Buttons, or Room Presets on Home screen
     var pointers: [ButtonPointer] = []
     var mirrorGroups: [KeypadMirrorGroup] = []
     var linkedLightGroups: [LinkedLightGroup] = []
@@ -538,7 +554,7 @@ struct DimwitUserStore: Codable, Sendable {
     var dismissedAuditIds: [String] = []                    // Smart Audit finding IDs intentionally dismissed by user
 
     enum CodingKeys: String, CodingKey {
-        case host, certsDirectory, behaviors, roomPresets, buttonRoomBindings, pointers, mirrorGroups, linkedLightGroups
+        case host, certsDirectory, behaviors, roomPresets, buttonRoomBindings, pinnedHomeItems, pointers, mirrorGroups, linkedLightGroups
         case zonePins, zoneFixtures, keypadPins, mediaByEntity
         case customDeviceNames, customFloorPlanRoomNames
         case customRooms, hiddenAreaHrefs, zoneRoomOverrides, keypadRoomOverrides
@@ -557,6 +573,7 @@ struct DimwitUserStore: Codable, Sendable {
         behaviors = try c.decodeIfPresent([LightingBehavior].self, forKey: .behaviors) ?? []
         roomPresets = try c.decodeIfPresent([RoomPreset].self, forKey: .roomPresets) ?? []
         buttonRoomBindings = try c.decodeIfPresent([String: [RoomPresetBinding]].self, forKey: .buttonRoomBindings) ?? [:]
+        pinnedHomeItems = try c.decodeIfPresent([HomePin].self, forKey: .pinnedHomeItems) ?? []
         pointers = try c.decodeIfPresent([ButtonPointer].self, forKey: .pointers) ?? []
         mirrorGroups = try c.decodeIfPresent([KeypadMirrorGroup].self, forKey: .mirrorGroups) ?? []
         linkedLightGroups = try c.decodeIfPresent([LinkedLightGroup].self, forKey: .linkedLightGroups) ?? []

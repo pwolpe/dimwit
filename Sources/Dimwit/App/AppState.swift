@@ -4003,6 +4003,7 @@ final class AppState {
     func deleteBehavior(_ id: UUID) {
         userStore.behaviors.removeAll { $0.id == id }
         userStore.pointers.removeAll { $0.behaviorId == id }
+        userStore.pinnedHomeItems.removeAll { $0 == .scene(id) }
         if selection == .behavior(id) { selection = .none }
         rebuildIndices()
         saveUserStore()
@@ -4358,6 +4359,7 @@ final class AppState {
             }
         }
         userStore.roomPresets.removeAll { $0.id == id }
+        userStore.pinnedHomeItems.removeAll { $0 == .roomPreset(id) }
         if focusedRoomPresetId == id { focusedRoomPresetId = nil }
         rebuildIndices()
         saveUserStore()
@@ -4731,10 +4733,113 @@ final class AppState {
             targets: expandLinkedLightTargets(targets)
         )
         userStore.behaviors.append(beh)
+        // Auto-pin newly created unmapped scenes so they appear right on the Home Quick Controls strip
+        let pin = HomePin.scene(beh.id)
+        if !userStore.pinnedHomeItems.contains(pin) {
+            userStore.pinnedHomeItems.append(pin)
+        }
         rebuildIndices()
         saveUserStore()
         selection = .behavior(beh.id)
         return beh
+    }
+
+    // MARK: - Home Screen Pinned Quick Controls (★ Favorites)
+
+    func isPinnedToHome(_ pin: HomePin) -> Bool {
+        userStore.pinnedHomeItems.contains(pin)
+    }
+
+    func toggleHomePin(_ pin: HomePin) {
+        if let idx = userStore.pinnedHomeItems.firstIndex(of: pin) {
+            userStore.pinnedHomeItems.remove(at: idx)
+            statusBanner = "Removed from Home Quick Controls"
+        } else {
+            userStore.pinnedHomeItems.append(pin)
+            statusBanner = "Pinned to Home Quick Controls"
+        }
+        saveUserStore()
+        clearStatusBannerSoon()
+    }
+
+    /// Resolves any valid pinned Home item into display metadata, live match state, and preview targets.
+    func homePinSummary(for pin: HomePin) -> (title: String, subtitle: String, symbol: String, tint: Color, isLive: Bool, targets: [BehaviorTarget])? {
+        switch pin {
+        case .scene(let id):
+            guard let scene = behaviorById[id] else { return nil }
+            let compiled = compiledTargets(for: scene)
+            let linksCount = linkedButtons(for: id).count
+            let sub = linksCount == 0 ? "\(compiled.count) lights" : "\(linksCount) linked"
+            return (scene.name, sub, scene.autoSymbol, scene.swiftColor, isSceneLiveMatch(scene), compiled)
+        case .button(let btnHref, let slot):
+            guard let btn = buttonByHref[btnHref],
+                  let kp = keypadByHref[btn.deviceHref] else { return nil }
+            let pHref = presetHref(for: btn, slot: slot)
+            let assigns = pHref.flatMap { assignmentsByPreset[$0] } ?? []
+            let targets = assigns.map { a in
+                BehaviorTarget(zoneHref: a.zoneHref, kind: a.kind, level: a.level ?? 0, switchedOn: a.switchedOn ?? false, fadeTime: a.fadeTime, delayTime: a.delayTime)
+            }
+            let isLive = !targets.isEmpty && targetsMatchLive(targets)
+            let sub = mirrorGroup(for: kp.href)?.name ?? displayName(for: kp)
+            let sym = RoomPreset.inferredSymbol(for: btn.displayLabel)
+            return (btn.displayLabel, sub, sym, .amberAccent, isLive, targets)
+        case .roomPreset(let id):
+            guard let rp = roomPresetById[id] else { return nil }
+            let rName = room(byId: rp.roomId)?.name ?? "Room"
+            return ("\(rName) · \(rp.name)", "\(rp.targets.count) lights", rp.autoSymbol, .amberAccent, isRoomPresetLiveMatch(rp), rp.targets)
+        }
+    }
+
+    private func targetsMatchLive(_ targets: [BehaviorTarget]) -> Bool {
+        let expanded = expandLinkedLightTargets(targets)
+        guard !expanded.isEmpty else { return false }
+        for t in expanded {
+            let live = zoneLevels[t.zoneHref] ?? 0
+            switch t.kind {
+            case .dimmed:
+                if t.level == 0 {
+                    if live != 0 { return false }
+                } else if abs(live - t.level) > 2 {
+                    return false
+                }
+            case .switched:
+                if t.switchedOn != (live > 0) { return false }
+            }
+        }
+        return true
+    }
+
+    func activateHomePin(_ pin: HomePin) {
+        switch pin {
+        case .scene(let id):
+            if let scene = behaviorById[id] {
+                activateScene(scene)
+            }
+        case .button(let btnHref, _):
+            pressButtonLive(btnHref)
+        case .roomPreset(let id):
+            if let rp = roomPresetById[id] {
+                activateRoomPreset(rp)
+            }
+        }
+    }
+
+    func inspectHomePin(_ pin: HomePin) {
+        switch pin {
+        case .scene(let id):
+            selection = .behavior(id)
+        case .button(let btnHref, let slot):
+            if let btn = buttonByHref[btnHref] {
+                selection = .keypad(btn.deviceHref)
+                selectedButtonHref = btnHref
+                selectedSlot = slot
+            }
+        case .roomPreset(let id):
+            if let rp = roomPresetById[id] {
+                focusedRoomPresetId = id
+                selection = .area(rp.roomId)
+            }
+        }
     }
 
     /// One-click magic: creates a Cleaning Scene setting every indoor light (skipping fans, sound machines & exterior lights) to 100%!
