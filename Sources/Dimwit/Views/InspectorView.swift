@@ -3325,23 +3325,54 @@ private struct SelectedButtonDirectEditor: View {
                 if !roomsWithPresets.isEmpty {
                     Section("Snap Room Preset") {
                         ForEach(roomsWithPresets) { room in
+                            let saved = appState.roomPresets(forRoom: room.id)
+                            let disc = appState.discoveredRoomPresets(forRoom: room.id)
                             Menu(room.name) {
-                                ForEach(appState.roomPresets(forRoom: room.id)) { rp in
-                                    Button {
-                                        if livePreviewWhileEditing {
-                                            appState.previewTargetsLive(rp.targets)
+                                if !saved.isEmpty {
+                                    Section("Saved Presets") {
+                                        ForEach(saved) { rp in
+                                            Button {
+                                                if livePreviewWhileEditing {
+                                                    appState.previewTargetsLive(rp.targets)
+                                                }
+                                                Task {
+                                                    await appState.bindRoomPreset(
+                                                        roomId: room.id,
+                                                        presetId: rp.id,
+                                                        onButton: button,
+                                                        slot: activeSlot,
+                                                        currentDraftTargets: draftTargets
+                                                    )
+                                                }
+                                            } label: {
+                                                Label(rp.name, systemImage: rp.autoSymbol)
+                                            }
                                         }
-                                        Task {
-                                            await appState.bindRoomPreset(
-                                                roomId: room.id,
-                                                presetId: rp.id,
-                                                onButton: button,
-                                                slot: activeSlot,
-                                                currentDraftTargets: draftTargets
-                                            )
+                                    }
+                                }
+                                if !disc.isEmpty {
+                                    Section("From \(room.name) Buttons") {
+                                        ForEach(disc) { item in
+                                            let allOff = item.targets.allSatisfy { $0.kind == .dimmed ? $0.level == 0 : !$0.switchedOn }
+                                            let sym = RoomPreset.inferredSymbol(for: item.suggestedName, isAllOff: allOff)
+                                            Button {
+                                                let rp = appState.promoteDiscoveredPreset(item, autoLink: true)
+                                                if livePreviewWhileEditing {
+                                                    appState.previewTargetsLive(rp.targets)
+                                                }
+                                                Task {
+                                                    await appState.bindRoomPreset(
+                                                        roomId: room.id,
+                                                        presetId: rp.id,
+                                                        onButton: button,
+                                                        slot: activeSlot,
+                                                        currentDraftTargets: draftTargets
+                                                    )
+                                                }
+                                            } label: {
+                                                Label(item.suggestedName, systemImage: sym)
+                                            }
                                         }
-                                    } label: {
-                                        Label(rp.name, systemImage: rp.autoSymbol)
                                     }
                                 }
                             }
