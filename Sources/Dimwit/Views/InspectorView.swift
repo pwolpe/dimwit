@@ -3271,7 +3271,9 @@ private struct SelectedButtonDirectEditor: View {
         let usedZones = Set(draftTargets.map { appState.primaryZoneHref(for: $0.zoneHref) })
         let availableZones = appState.displayZones.filter { !usedZones.contains($0.href) }
         let groupedAvailable = Dictionary(grouping: availableZones, by: { appState.roomName(for: $0) })
-        let roomsWithPresets = appState.allRooms.filter { !appState.roomPresets(forRoom: $0.id).isEmpty }
+        let roomsWithPresets = appState.allRooms.filter {
+            !appState.roomPresets(forRoom: $0.id).isEmpty || !appState.discoveredRoomPresets(forRoom: $0.id).isEmpty
+        }
         let activeBoundRoomIds = Set(appState.effectiveRoomBindings(forButtonHref: button.href, slot: activeSlot).map(\.roomId))
         let customRoomsInDraft: [(roomId: String, roomName: String, targets: [BehaviorTarget])] = {
             var grouped: [String: [BehaviorTarget]] = [:]
@@ -3866,7 +3868,9 @@ private struct LinkedButtonsInspectorView: View {
     var body: some View {
         let links = appState.linkedButtons(for: behavior.id)
         let compiled = appState.compiledTargets(for: draft)
-        let roomsWithPresets = appState.allRooms.filter { !appState.roomPresets(forRoom: $0.id).isEmpty }
+        let roomsWithPresets = appState.allRooms.filter {
+            !appState.roomPresets(forRoom: $0.id).isEmpty || !appState.discoveredRoomPresets(forRoom: $0.id).isEmpty
+        }
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -3992,20 +3996,45 @@ private struct LinkedButtonsInspectorView: View {
                         Spacer()
                         Menu {
                             if roomsWithPresets.isEmpty {
-                                Text("Save a Room Preset on any room first")
+                                Text("No room presets or button settings found")
                             } else {
                                 ForEach(roomsWithPresets) { room in
+                                    let saved = appState.roomPresets(forRoom: room.id)
+                                    let disc = appState.discoveredRoomPresets(forRoom: room.id)
                                     Menu(room.name) {
-                                        ForEach(appState.roomPresets(forRoom: room.id)) { rp in
-                                            Button {
-                                                draft.roomPresetRefs.removeAll { $0.roomId == room.id }
-                                                draft.roomPresetRefs.append(RoomPresetBinding(roomId: room.id, presetId: rp.id))
-                                                let rpZones = Set(appState.expandLinkedLightTargets(rp.targets).map(\.zoneHref))
-                                                draft.targets.removeAll { rpZones.contains($0.zoneHref) }
-                                                hasUnsavedChanges = true
-                                                appState.previewTargetsLive(rp.targets)
-                                            } label: {
-                                                Label(rp.name, systemImage: rp.autoSymbol)
+                                        if !saved.isEmpty {
+                                            Section("Saved Presets") {
+                                                ForEach(saved) { rp in
+                                                    Button {
+                                                        draft.roomPresetRefs.removeAll { $0.roomId == room.id }
+                                                        draft.roomPresetRefs.append(RoomPresetBinding(roomId: room.id, presetId: rp.id))
+                                                        let rpZones = Set(appState.expandLinkedLightTargets(rp.targets).map(\.zoneHref))
+                                                        draft.targets.removeAll { rpZones.contains($0.zoneHref) }
+                                                        hasUnsavedChanges = true
+                                                        appState.previewTargetsLive(rp.targets)
+                                                    } label: {
+                                                        Label(rp.name, systemImage: rp.autoSymbol)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if !disc.isEmpty {
+                                            Section("From \(room.name) Buttons") {
+                                                ForEach(disc) { item in
+                                                    let allOff = item.targets.allSatisfy { $0.kind == .dimmed ? $0.level == 0 : !$0.switchedOn }
+                                                    let sym = RoomPreset.inferredSymbol(for: item.suggestedName, isAllOff: allOff)
+                                                    Button {
+                                                        let rp = appState.promoteDiscoveredPreset(item, autoLink: true)
+                                                        draft.roomPresetRefs.removeAll { $0.roomId == room.id }
+                                                        draft.roomPresetRefs.append(RoomPresetBinding(roomId: room.id, presetId: rp.id))
+                                                        let rpZones = Set(appState.expandLinkedLightTargets(rp.targets).map(\.zoneHref))
+                                                        draft.targets.removeAll { rpZones.contains($0.zoneHref) }
+                                                        hasUnsavedChanges = true
+                                                        appState.previewTargetsLive(rp.targets)
+                                                    } label: {
+                                                        Label(item.suggestedName, systemImage: sym)
+                                                    }
+                                                }
                                             }
                                         }
                                     }

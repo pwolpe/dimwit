@@ -760,6 +760,7 @@ struct BoundRoomPresetCard: View {
         let roomName = appState.room(byId: binding.roomId)?.name ?? "Room"
         let activePreset = appState.roomPresetById[binding.presetId]
         let roomPresets = appState.roomPresets(forRoom: binding.roomId)
+        let discovered = appState.discoveredRoomPresets(forRoom: binding.roomId)
         let usageCount = activePreset.map { appState.usages(of: $0.id).count } ?? 0
 
         VStack(alignment: .leading, spacing: 5) {
@@ -782,6 +783,20 @@ struct BoundRoomPresetCard: View {
                                     Label(rp.name, systemImage: "checkmark")
                                 } else {
                                     Label(rp.name, systemImage: rp.autoSymbol)
+                                }
+                            }
+                        }
+                    }
+                    if !discovered.isEmpty {
+                        Section("From \(roomName) Buttons") {
+                            ForEach(discovered) { item in
+                                let allOff = item.targets.allSatisfy { $0.kind == .dimmed ? $0.level == 0 : !$0.switchedOn }
+                                let sym = RoomPreset.inferredSymbol(for: item.suggestedName, isAllOff: allOff)
+                                Button {
+                                    let created = appState.promoteDiscoveredPreset(item, autoLink: true)
+                                    onSwapPreset(created.id)
+                                } label: {
+                                    Label(item.suggestedName, systemImage: sym)
                                 }
                             }
                         }
