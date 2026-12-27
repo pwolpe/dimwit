@@ -4790,6 +4790,24 @@ final class AppState {
         }
     }
 
+    func isButtonLiveMatch(_ button: LutronButton, slot: PresetSlot = .primary) -> Bool {
+        guard let pHref = presetHref(for: button, slot: slot),
+              let assigns = assignmentsByPreset[pHref], !assigns.isEmpty else {
+            return false
+        }
+        let targets = assigns.map {
+            BehaviorTarget(
+                zoneHref: $0.zoneHref,
+                kind: $0.kind,
+                level: $0.level ?? 0,
+                switchedOn: $0.switchedOn ?? false,
+                fadeTime: $0.fadeTime,
+                delayTime: $0.delayTime
+            )
+        }
+        return targetsMatchLive(targets)
+    }
+
     private func targetsMatchLive(_ targets: [BehaviorTarget]) -> Bool {
         let expanded = expandLinkedLightTargets(targets)
         guard !expanded.isEmpty else { return false }

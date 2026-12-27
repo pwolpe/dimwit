@@ -4442,10 +4442,25 @@ private struct RoomInspectorView: View {
 
     @State private var showDeleteSheet = false
     @State private var fallbackRoomId: String = ""
+    @State private var showWallDimmers = false
 
     var body: some View {
         let roomZones = appState.displayZones.filter { appState.roomId(for: $0) == room.id }
         let roomWallboxes = appState.wallboxGroups(inRoom: room.id)
+        let keypadWallboxes = roomWallboxes.filter { wb in
+            wb.devices.contains { $0.isPrimaryKeypad || $0.isOccupancySensor }
+        }
+        let dimmerWallboxes = roomWallboxes.filter { wb in
+            !wb.devices.contains { $0.isPrimaryKeypad || $0.isOccupancySensor }
+        }
+        let hasKeypads = keypadWallboxes.contains { wb in wb.devices.contains { $0.isPrimaryKeypad && !$0.isOccupancySensor } }
+        let hasSensors = keypadWallboxes.contains { wb in wb.devices.contains { $0.isOccupancySensor } }
+        let keypadSectionTitle: String = {
+            if hasKeypads && hasSensors { return "KEYPADS & SENSORS" }
+            if hasSensors { return "SENSORS" }
+            return "KEYPADS"
+        }()
+        let unplacedDimmerCount = dimmerWallboxes.filter { appState.gangPin(for: $0.lead) == nil }.count
         let otherRooms = appState.allRooms.filter { $0.id != room.id }
         let otherZones = appState.displayZones.filter { appState.roomId(for: $0) != room.id }
         let otherKeypads = appState.allWallControls.filter { appState.roomId(for: $0) != room.id && (!$0.isPhantom || appState.showPhantomKeypads) }
@@ -4478,6 +4493,15 @@ private struct RoomInspectorView: View {
                             Text("\(roomZones.count) light\(roomZones.count == 1 ? "" : "s")")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                            if !keypadWallboxes.isEmpty {
+                                Text("·")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                let unit = hasKeypads ? "keypad" : "sensor"
+                                Text("\(keypadWallboxes.count) \(unit)\(keypadWallboxes.count == 1 ? "" : "s")")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                             if roomLive.anyOn {
                                 Text("·")
                                     .font(.caption2)
@@ -4577,15 +4601,34 @@ private struct RoomInspectorView: View {
                     .fixedSize()
                 }
 
-                // 2. Master Room Lighting Bar (All Off / All On / Dimmer)
+                // 2. Keypads & Sensors First (front-and-center, with 1-click button chips!)
+                if !keypadWallboxes.isEmpty {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("\(keypadSectionTitle) (\(keypadWallboxes.count))")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .tracking(0.9)
+                            .foregroundStyle(.secondary)
+
+                        ForEach(keypadWallboxes) { wb in
+                            RoomWallboxRow(wallbox: wb, showButtonChips: true)
+                        }
+                    }
+                }
+
+                // 3. Room Presets (Live Halo Strip + Snapshot + Auto-Discovery)
                 if !roomZones.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Image(systemName: roomLive.anyOn ? "lightbulb.fill" : "lightbulb")
-                                .foregroundStyle(roomLive.anyOn ? Color.amberAccent : Color.secondary)
-                            Text("All Room Lights · \(roomLive.avgPercent)%")
-                                .font(.caption.bold().monospacedDigit())
-                            Spacer()
+                    RoomPresetsSectionView(room: room)
+                }
+
+                // 4. Lights (Master Room Bar paired directly with individual lights)
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 6) {
+                        Text("LIGHTS (\(roomZones.count))")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .tracking(0.9)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if roomZones.count > 1 {
                             Button("All Off") {
                                 appState.setRoomLiveLevel(roomId: room.id, level: 0, immediate: true)
                             }
@@ -4599,35 +4642,33 @@ private struct RoomInspectorView: View {
                             .tint(.amberAccent)
                             .controlSize(.mini)
                         }
-
-                        Slider(
-                            value: Binding(
-                                get: { Double(roomLive.avgPercent) },
-                                set: { appState.setRoomLiveLevel(roomId: room.id, level: Int($0.rounded())) }
-                            ),
-                            in: 0...100,
-                            step: 1
-                        )
-                        .tint(.amberAccent)
-                        .controlSize(.mini)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
-                }
 
-                // 2.5 Room Presets (Live Halo Strip + Snapshot + Auto-Discovery)
-                if !roomZones.isEmpty {
-                    RoomPresetsSectionView(room: room)
-                }
-
-                // 3. Lights
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("LIGHTS (\(roomZones.count))")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .tracking(0.9)
-                        .foregroundStyle(.secondary)
+                    if roomZones.count > 1 {
+                        HStack(spacing: 8) {
+                            Image(systemName: roomLive.anyOn ? "lightbulb.fill" : "lightbulb")
+                                .font(.caption)
+                                .foregroundStyle(roomLive.anyOn ? Color.amberAccent : Color.secondary)
+                            Text("All · \(roomLive.avgPercent)%")
+                                .font(.caption2.bold().monospacedDigit())
+                                .foregroundStyle(roomLive.anyOn ? .primary : .secondary)
+                                .frame(minWidth: 54, alignment: .leading)
+                            Slider(
+                                value: Binding(
+                                    get: { Double(roomLive.avgPercent) },
+                                    set: { appState.setRoomLiveLevel(roomId: room.id, level: Int($0.rounded())) }
+                                ),
+                                in: 0...100,
+                                step: 1
+                            )
+                            .tint(.amberAccent)
+                            .controlSize(.mini)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.08), lineWidth: 1).allowsHitTesting(false))
+                    }
 
                     if roomZones.isEmpty {
                         Text("No lights in this room yet.")
@@ -4640,25 +4681,50 @@ private struct RoomInspectorView: View {
                     }
                 }
 
-                // 4. Controls & Wallboxes
-                VStack(alignment: .leading, spacing: 7) {
-                    Text("CONTROLS & WALLBOXES (\(roomWallboxes.count))")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .tracking(0.9)
-                        .foregroundStyle(.secondary)
+                // 5. Plain Wall Dimmers & Switches (collapsed quietly by default)
+                if !dimmerWallboxes.isEmpty {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Button {
+                            withAnimation(.snappy(duration: 0.18)) {
+                                showWallDimmers.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: showWallDimmers ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 10)
+                                Text("WALL DIMMERS & SWITCHES (\(dimmerWallboxes.count))")
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .tracking(0.9)
+                                    .foregroundStyle(.secondary)
+                                if !showWallDimmers && unplacedDimmerCount > 0 {
+                                    Text("\(unplacedDimmerCount) unplaced")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(.cyan)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Color.cyan.opacity(0.14), in: Capsule())
+                                }
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
 
-                    if roomWallboxes.isEmpty {
-                        Text("No switches or keypads assigned to this room.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(roomWallboxes) { wb in
-                            RoomWallboxRow(wallbox: wb)
+                        if showWallDimmers {
+                            ForEach(dimmerWallboxes) { wb in
+                                RoomWallboxRow(wallbox: wb, showButtonChips: false)
+                            }
                         }
                     }
                 }
             }
             .padding(14)
+        }
+        .id(room.id)
+        .onDisappear {
+            appState.previewButtonHref = nil
         }
         .sheet(isPresented: $showDeleteSheet) {
             VStack(alignment: .leading, spacing: 14) {
@@ -4874,8 +4940,24 @@ private struct RoomLightRow: View {
 private struct RoomWallboxRow: View {
     @Environment(AppState.self) private var appState
     let wallbox: AppState.RoomWallboxGroup
+    var showButtonChips: Bool = false
 
     @State private var isHovered = false
+
+    private var distinctChipKeypads: [LutronKeypadDevice] {
+        guard showButtonChips else { return [] }
+        let kps = wallbox.devices.filter { $0.isPrimaryKeypad && !$0.isOccupancySensor && !$0.programmedButtons.isEmpty }
+        var seenMirrors = Set<UUID>()
+        var unique: [LutronKeypadDevice] = []
+        for kp in kps {
+            if let mg = appState.mirrorGroup(for: kp.href) {
+                if seenMirrors.contains(mg.id) { continue }
+                seenMirrors.insert(mg.id)
+            }
+            unique.append(kp)
+        }
+        return unique
+    }
 
     var body: some View {
         let lead = wallbox.lead
@@ -4891,6 +4973,8 @@ private struct RoomWallboxRow: View {
             return false
         }()
         let canLocate = appState.canIdentifyDevice(lead)
+        let chipKeypads = distinctChipKeypads
+        let sensorDevice = devices.first(where: \.isOccupancySensor)
         let iconName: String = {
             if isHidden { return "eye.slash" }
             if lead.isOccupancySensor { return "figure.walk.motion" }
@@ -4915,7 +4999,7 @@ private struct RoomWallboxRow: View {
             return Color.white.opacity(0.045)
         }()
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
                 Image(systemName: iconName)
                     .font(.callout)
@@ -4946,7 +5030,7 @@ private struct RoomWallboxRow: View {
                             .font(.caption2)
                             .foregroundStyle(.green.opacity(0.85))
                             .lineLimit(1)
-                    } else if !lead.programmedButtons.isEmpty {
+                    } else if !showButtonChips && !lead.programmedButtons.isEmpty {
                         Text("\(lead.programmedButtons.count) buttons")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -4954,6 +5038,21 @@ private struct RoomWallboxRow: View {
                 }
 
                 Spacer(minLength: 4)
+
+                if let sensor = sensorDevice {
+                    let occupied = appState.isOccupied(sensor)
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(occupied ? Color.green : Color.secondary.opacity(0.45))
+                            .frame(width: 6, height: 6)
+                        Text(occupied ? "Occupied" : "Vacant")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(occupied ? Color.green : Color.secondary)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background((occupied ? Color.green : Color.white).opacity(occupied ? 0.14 : 0.06), in: Capsule())
+                }
 
                 if canLocate && (isHovered || isFlashing) {
                     Button {
@@ -4981,6 +5080,33 @@ private struct RoomWallboxRow: View {
                     .foregroundStyle(isHovered ? Color.primary : Color.secondary.opacity(0.45))
                     .frame(width: 12)
             }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                appState.previewButtonHref = nil
+                appState.selection = .keypad(lead.href)
+                appState.selectedButtonHref = nil
+            }
+
+            // Clickable button chips (hover previews on Floor Plan; click jumps straight to that button!)
+            if !chipKeypads.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(chipKeypads) { kp in
+                        VStack(alignment: .leading, spacing: 4) {
+                            if chipKeypads.count > 1 {
+                                Text(appState.displayName(for: kp))
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            WrappingChipLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+                                ForEach(kp.programmedButtons) { btn in
+                                    RoomKeypadButtonChip(keypad: kp, button: btn)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 1)
+            }
 
             if !isPlaced || isPinningThis {
                 HStack(spacing: 6) {
@@ -5003,11 +5129,122 @@ private struct RoomWallboxRow: View {
         .padding(.vertical, 8)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(cardBorder, lineWidth: (isFlashing || isPinningThis) ? 1.4 : 1).allowsHitTesting(false))
-        .contentShape(RoundedRectangle(cornerRadius: 9))
         .onHover { isHovered = $0 }
-        .onTapGesture {
-            appState.selection = .keypad(lead.href)
-            appState.selectedButtonHref = nil
+    }
+}
+
+private struct RoomKeypadButtonChip: View {
+    @Environment(AppState.self) private var appState
+    let keypad: LutronKeypadDevice
+    let button: LutronButton
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let isLive = appState.isButtonLiveMatch(button)
+        let pHref = appState.presetHref(for: button, slot: .primary)
+        let assigns = pHref.flatMap { appState.assignmentsByPreset[$0] } ?? []
+        let allOff = !assigns.isEmpty && assigns.allSatisfy { a in
+            a.kind == .dimmed ? (a.level ?? 0) == 0 : !(a.switchedOn ?? false)
+        }
+        let isLinkedScene = appState.pointer(for: button.href, slot: .primary) != nil
+
+        let bg: Color = {
+            if isHovered { return Color.cyan.opacity(0.20) }
+            if isLive && !allOff { return Color.amberAccent.opacity(0.14) }
+            return Color.white.opacity(0.065)
+        }()
+        let border: Color = {
+            if isHovered { return Color.cyan.opacity(0.65) }
+            if isLive && !allOff { return Color.amberAccent.opacity(0.45) }
+            return Color.white.opacity(0.10)
+        }()
+
+        Button {
+            appState.previewButtonHref = nil
+            appState.selection = .keypad(keypad.href)
+            appState.selectedButtonHref = button.href
+            appState.selectedSlot = .primary
+        } label: {
+            HStack(spacing: 4) {
+                if isLive {
+                    Circle()
+                        .fill(allOff ? Color.secondary.opacity(0.7) : Color.amberAccent)
+                        .frame(width: 5, height: 5)
+                }
+                Text(button.displayLabel)
+                    .font(.system(size: 10.5, weight: isLive ? .semibold : .medium))
+                    .foregroundStyle(isHovered ? Color.primary : (isLive && !allOff ? Color.amberAccent : Color.primary.opacity(0.88)))
+                    .lineLimit(1)
+                if isLinkedScene {
+                    Image(systemName: "infinity")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Color.purple.opacity(0.85))
+                }
+            }
+            .padding(.horizontal, 7.5)
+            .padding(.vertical, 4)
+            .background(bg, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(border, lineWidth: 0.9)
+                    .allowsHitTesting(false)
+            )
+        }
+        .buttonStyle(.plain)
+        .help("\(button.displayLabel) — \(appState.sceneSummary(for: assigns)) (Click to inspect button)")
+        .onHover { hovering in
+            isHovered = hovering
+            if hovering {
+                appState.previewSlot = .primary
+                appState.previewButtonHref = button.href
+            } else if appState.previewButtonHref == button.href {
+                appState.previewButtonHref = nil
+            }
+        }
+    }
+}
+
+private struct WrappingChipLayout: Layout {
+    var horizontalSpacing: CGFloat = 5
+    var verticalSpacing: CGFloat = 5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            usedWidth = max(usedWidth, x + size.width)
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + horizontalSpacing
+        }
+        return CGSize(width: usedWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + horizontalSpacing
         }
     }
 }
